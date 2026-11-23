@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>re:Invent Planner</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff9900'/><text x='16' y='22' font-size='15' text-anchor='middle' font-family='system-ui' font-weight='700' fill='%23161d26'>rI</text></svg>">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">rI</span>
+      <div>
+        <h1>re:Invent Planner</h1>
+        <p id="sync-line" class="muted">Loading…</p>
+      </div>
+    </div>
+    <div class="top-actions" id="auth-actions"></div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-view="day" class="active">My days</button>
+    <button role="tab" data-view="catalog">Catalog</button>
+    <button role="tab" data-view="add">Add events</button>
+    <button role="tab" data-view="walking">Walking times</button>
+  </nav>
+
+  <main id="view"></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "reinvent-planner",
+  "private": true,
+  "type": "module",
+  "description": "Local planner for AWS re:Invent: starred + booked sessions, calendar meetings, walking times.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs"
+  }
+}
