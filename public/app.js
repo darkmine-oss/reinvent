@@ -552,6 +552,7 @@ function drawDayMap(plan) {
 
   // Legs between stops, coloured by how much slack you have.
   const colors = { ok: cssVar('--accent'), warn: cssVar('--warn'), bad: cssVar('--bad') };
+  const chips = new Map(); // destination venue -> [{ html, detail }]
   for (let i = 1; i < stops.length; i++) {
     const a = stops[i - 1], b = stops[i];
     const from = a.items.at(-1), to = b.items[0];
@@ -559,9 +560,18 @@ function drawDayMap(plan) {
     const ride = isRide(a.venueKey, b.venueKey);
     const w = walkMins(a.venueKey, b.venueKey);
     const route = ride ? null : routePath(a.venueKey, b.venueKey);
-    L.polyline(route ? route.path : [VENUE_POS[a.venueKey], VENUE_POS[b.venueKey]], {
-      color: colors[hop?.status || 'ok'], weight: route ? 5 : 4, opacity: 0.85, dashArray: route ? null : ride ? '2 8' : '10 8', lineCap: 'round', lineJoin: 'round',
-    }).addTo(dayMap).bindTooltip(`${ride ? '🚕' : '🚶'} ~${w}m${route ? ` · ${(route.m / 1000).toFixed(1)} km` : ''}${hop?.status === 'bad' ? ' ⚠' : ''}`, { permanent: true, direction: 'center', className: `walk-label ${hop?.status || 'ok'}` });
+    const path = route ? route.path : [VENUE_POS[a.venueKey], VENUE_POS[b.venueKey]];
+    const status = hop?.status || 'ok', icon = ride ? '🚕' : '🚶';
+    // Full details on hover (desktop) or tap (phone); a small time chip sits beside the line near the destination.
+    const detail = `<b>${icon} ${esc(VENUE_LABEL[a.venueKey])} → ${esc(VENUE_LABEL[b.venueKey])}</b><br>~${w} min${route ? ` · ${(route.m / 1000).toFixed(1)} km` : ''}${hop?.gap != null ? ` · ${durLabel(hop.gap)} gap` : ''}${status === 'bad' ? ' · ⚠ not enough time' : status === 'warn' ? ' · tight' : ''}`;
+    L.polyline(path, {
+      color: colors[status], weight: route ? 5 : 4, opacity: 0.85, dashArray: route ? null : ride ? '2 8' : '10 8', lineCap: 'round', lineJoin: 'round',
+    }).addTo(dayMap).bindTooltip(detail, { sticky: true, className: 'walk-detail' }).bindPopup(detail);
+    // Time chips are grouped per destination pin (numbered by stop when a venue has several arrivals)
+    // and placed beside the pin after all pins are drawn — see placeChips below.
+    const multi = stops.filter((st) => st.venueKey === b.venueKey).length > 1;
+    if (!chips.has(b.venueKey)) chips.set(b.venueKey, []);
+    chips.get(b.venueKey).push({ detail, html: `<span class="walk-chip ${status}">${multi ? `<b>${i + 1}</b> ` : ''}${icon} ${w} min${status === 'bad' ? ' ⚠' : ''}</span>` });
   }
 
   // Numbered pins; a venue visited twice shows both numbers.
@@ -575,10 +585,38 @@ function drawDayMap(plan) {
       .addTo(dayMap).bindPopup(popup, { maxWidth: 300 });
   }
 
+  // One chip stack per destination. Try right, left, below, above (and corners) of the pin and take the
+  // first spot that covers no pin or other stack; re-run after zooming, since pins move relative to each other.
+  const stacks = [...chips].map(([k, list]) => ({ k, m: L.marker(VENUE_POS[k], { keyboard: false, zIndexOffset: -100,
+    icon: L.divIcon({ className: 'walk-chip-anchor', iconSize: [0, 0], html: `<div class="walk-stack">${list.map((c) => c.html).join('')}</div>` }) })
+    .addTo(dayMap).bindPopup(list.map((c) => c.detail).join('<hr>'), { maxWidth: 280 }) }));
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  function placeChips() {
+    if (!dayMap) return;
+    const placed = [...byVenue.keys()].map((k) => { const p = dayMap.latLngToContainerPoint(VENUE_POS[k]); return { x: p.x - 18, y: p.y - 14, w: 36, h: 28 }; });
+    for (const st of stacks) {
+      const el = st.m.getElement()?.querySelector('.walk-stack');
+      if (!el) continue;
+      const w = el.offsetWidth, h = el.offsetHeight, p = dayMap.latLngToContainerPoint(VENUE_POS[st.k]);
+      const spots = [[20, -h / 2], [-20 - w, -h / 2], [-w / 2, 17], [-w / 2, -17 - h], [18, 6], [18, -6 - h], [-18 - w, 6], [-18 - w, -6 - h]];
+      let best = null;
+      for (const [dx, dy] of spots) {
+        const box = { x: p.x + dx, y: p.y + dy, w, h };
+        const score = placed.reduce((sum, o) => sum + overlap(box, o), 0);
+        if (!best || score < best.score) best = { dx, dy, box, score };
+        if (!score) break;
+      }
+      el.style.left = `${best.dx}px`; el.style.top = `${best.dy}px`;
+      placed.push(best.box);
+    }
+  }
+  dayMap.on('zoomend', placeChips);
+
   const pts = stops.length ? stops.map((s) => VENUE_POS[s.venueKey]) : Object.values(VENUE_POS).slice(0, 9);
   for (let i = 1; i < stops.length; i++) if (!isRide(stops[i - 1].venueKey, stops[i].venueKey)) pts.push(...(routePath(stops[i - 1].venueKey, stops[i].venueKey)?.path || []));
   if (pts.length === 1) dayMap.setView(pts[0], 16);
   else dayMap.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 16 });
+  requestAnimationFrame(placeChips);
 
   document.getElementById('map-legend').innerHTML = stops.length
     ? stops.map((s, i) => `<li><span class="pin sm">${s.venueKey === state.local.settings?.homeVenue ? '🏨' : i + 1}</span><b>${esc(VENUE_LABEL[s.venueKey])}</b> <span class="muted">${s.items[0].kind === 'hotel' && s.items.length === 1 ? `${s.items[0].title.startsWith('Leave') ? 'leave' : 'back'} ${fmtTime.format(s.items[0].start)}` : `${fmtTime.format(s.items[0].start)}–${fmtTime.format(s.items.at(-1).end)} · ${s.items.length} item${s.items.length > 1 ? 's' : ''}`}</span></li>`).join('')

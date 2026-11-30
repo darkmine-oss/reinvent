@@ -1,6 +1,6 @@
 {
   "name": "reinvent-planner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Local planner for AWS re:Invent: starred + booked sessions, calendar meetings, walking times.",

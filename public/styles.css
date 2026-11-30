@@ -214,13 +214,16 @@ body.panel-open { overflow: hidden; }
   font: 700 13px/26px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 3px var(--surface), 0 2px 6px rgb(0 0 0 / 35%);
 }
 .pin.sm { min-width: 20px; height: 20px; font-size: 11px; line-height: 20px; box-shadow: none; flex: none; }
-.leaflet-tooltip.walk-label {
-  background: var(--surface); color: var(--text); border: 1px solid var(--border); font-weight: 600; font-size: 12px;
-  padding: 2px 6px; box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+/* Leg time chips: one stack per destination pin, placed beside it where it covers nothing (placeChips in app.js). */
+.walk-chip-anchor { overflow: visible; }
+.walk-stack { position: absolute; left: 20px; top: -10px; display: grid; gap: 3px; justify-items: start; }
+.walk-chip {
+  white-space: nowrap; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 999px; font: 600 11px/1 system-ui, sans-serif; padding: 3px 6px; box-shadow: 0 1px 2px rgb(0 0 0 / 18%); cursor: pointer;
 }
-.leaflet-tooltip.walk-label.warn { color: var(--warn); border-color: var(--warn); }
-.leaflet-tooltip.walk-label.bad { color: var(--bad); border-color: var(--bad); }
-.leaflet-tooltip.walk-label::before { display: none; }
+.walk-chip.warn { color: var(--warn); border-color: var(--warn); }
+.walk-chip.bad { color: var(--bad); border-color: var(--bad); }
+.leaflet-tooltip.walk-detail { font-size: 12px; }
 .leaflet-tooltip.venue-label { font-size: 11px; }
 .leaflet-popup-content { font-size: 13px; }
 .pop-item { margin-top: 4px; }
