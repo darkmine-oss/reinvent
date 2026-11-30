@@ -289,7 +289,12 @@ function sessionButtons(id, { star = true } = {}) {
   return b.join('');
 }
 
-const isCommitted = (i) => i.kind !== 'starred' && !i.allDay;
+// Meal service windows (e.g. "Lunch" 11:00–1:00 for all attendees) are when food is served, not a
+// two-hour commitment: they never count as clashes, and planDay fits a 30-minute meal into the first
+// free gap in the window, eaten wherever you already are.
+const MEAL_MINS = 30;
+const isMealWindow = (i) => !!i.sessionId && /^(breakfast|lunch|dinner)\b/i.test(i.title || '') && i.end - i.start > MEAL_MINS * 60000;
+const isCommitted = (i) => i.kind !== 'starred' && !i.allDay && !isMealWindow(i);
 // "I attended" — local.json attended: [sessionId]. Offered once the session has started.
 const isAttended = (id) => (state.local.attended || []).includes(id);
 // "↻ Repeats": other runs of the same session (same code without the -R/-R1 suffix) — for when you turn
@@ -311,6 +316,9 @@ function mapBtn(vk, where) {
 }
 function attendBtn(id, start) {
   const on = isAttended(id);
+  // Only for sessions in your plan (booked, + Plan, invited); keep it on anything already marked so it can be undone.
+  const inPlan = state.sched.reserved.has(id) || (state.local.picks || []).includes(id) || state.sched.invited.some((x) => x.id === id);
+  if (!on && !inPlan) return '';
   if (!on && start && start > Date.now()) return '';
   return `<button class="${on ? 'attended-btn on' : 'attended-btn'}" data-act="attended" data-id="${esc(id)}" title="${on ? 'Unmark as attended' : 'Mark that you went to this session'}">${on ? '✓ Attended' : 'I attended'}</button>`;
 }
@@ -323,6 +331,28 @@ function dayWindow(day) {
 function planDay(day) {
   const items = allItems().filter((i) => dayKey(i.start) === day).sort((a, b) => a.start - b.start || a.end - b.end);
   const committed = items.filter(isCommitted);
+  const mealNoGap = [];
+  for (const m of items.filter((i) => isMealWindow(i) && i.kind !== 'starred')) {
+    const busy = committed.filter((c) => c.end > c.start).sort((a, b) => a.start - b.start);
+    const dur = MEAL_MINS * 60000;
+    const starts = [m.start, ...busy.filter((c) => c.end > m.start && c.end < m.end).map((c) => c.end)].sort((a, b) => a - b);
+    let placed = null;
+    for (const t of starts) {
+      const end = t + dur;
+      if (end > m.end || busy.some((c) => c.start < end && c.end > t)) continue;
+      const prev = busy.filter((c) => c.end <= t).at(-1), next = busy.find((c) => c.start >= end);
+      const here = m.venueKey || prev?.venueKey || next?.venueKey || '';
+      const walkOn = here && next?.venueKey ? (walkMins(here, next.venueKey) ?? 0) : 0;
+      const walkIn = here && prev?.venueKey && prev.venueKey !== here ? (walkMins(prev.venueKey, here) ?? 0) : 0;
+      if ((next && end + walkOn * 60000 > next.start) || (prev && t < prev.end + walkIn * 60000)) continue;
+      placed = { ...m, start: t, end, venueKey: here, flexible: true, where: m.where || (here ? VENUE_LABEL[here] : ''),
+        notes: `served ${fmtTime.format(m.start)}–${fmtTime.format(m.end)}, fitted into your first free ${MEAL_MINS} min` };
+      break;
+    }
+    if (placed) committed.push(placed);
+    else mealNoGap.push({ ...m, allDay: true, title: `${m.title} (${fmtTime.format(m.start)}–${fmtTime.format(m.end)}) — no ${MEAL_MINS}-min gap` });
+  }
+  committed.sort((a, b) => a.start - b.start || a.end - b.end);
   // Leave-hotel / back-at-hotel bookends, derived from the first and last located items of the day.
   const home = state.local.settings?.homeVenue;
   const located = committed.filter((i) => i.venueKey);
@@ -337,7 +367,7 @@ function planDay(day) {
     committed.sort((a, b) => a.start - b.start || a.end - b.end);
   }
   const starred = items.filter((i) => i.kind === 'starred');
-  const allDay = items.filter((i) => i.allDay);
+  const allDay = [...items.filter((i) => i.allDay), ...mealNoGap];
   const steps = [];
   let walk = 0, hops = 0, unknownHops = 0;
   const conflicts = new Set();
@@ -371,7 +401,7 @@ function planDay(day) {
 // Can a session be added to the committed plan without clashes and with enough walking time?
 function fitCheck(s, committed) {
   if (!s.start || !s.end) return { ok: false, reason: 'no time', cls: '' };
-  const day = committed.filter((c) => dayKey(c.start) === dayKey(s.start) && c.sessionId !== (s.sessionId || s.id));
+  const day = committed.filter((c) => !c.flexible && dayKey(c.start) === dayKey(s.start) && c.sessionId !== (s.sessionId || s.id));
   const clash = day.find((c) => c.start < s.end && c.end > s.start);
   if (clash) return { ok: false, reason: `clashes with ${clash.code || clash.title}`, cls: 'bad' };
   const prev = day.filter((c) => c.end <= s.start).sort((a, b) => b.end - a.end)[0];
@@ -504,7 +534,7 @@ function renderDay() {
     return `<div class="item k-starred ${ended ? 'past' : ''}"><div class="time">${fmtTime.format(s.start)}<span class="end">${fmtTime.format(s.end)}</span></div>
       <div><div>${s.code ? `<span class="code muted">${esc(s.code)}</span> ` : ''}${ended ? '<span class="chip">ended</span>' : onNow ? `<span class="chip warn">on now · until ${fmtTime.format(s.end)}</span>` : `<span class="chip ${f.cls}">${esc(f.reason)}</span>`}${isAttended(s.sessionId) ? ' <span class="chip ok">✓ attended</span>' : ''}</div>
       <div class="title">${sessLink(s.sessionId, s.title)}</div><div class="meta">📍 ${esc(s.where || 'venue unknown')}</div>
-      <div class="actions">${sessionButtons(s.sessionId)}${attendBtn(s.sessionId, s.start)}</div>
+      <div class="actions">${sessionButtons(s.sessionId)}</div>
       ${missed ? missedRepeats(s) : ''}</div></div>`;
   };
   const endedStarred = plan.starred.filter((s) => s.end <= Date.now());
