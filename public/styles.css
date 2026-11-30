@@ -234,8 +234,11 @@ body.panel-open { overflow: hidden; }
 .item.hotel-row .title { font-weight: 500; }
 
 /* venue map popout (above the session panel) */
-.vmap-backdrop { z-index: 30; }
-.panel.vmap { z-index: 31; }
+/* stacking: session panel 20/21 < repeats 30/31 < venue map 40/41 (a map can open from repeats) */
+.repeats-backdrop { z-index: 30; }
+.panel.repeats { z-index: 31; }
+.vmap-backdrop { z-index: 40; }
+.panel.vmap { z-index: 41; }
 .vmap-room { font-size: 16px; font-weight: 600; }
 .vmap-fig { margin: 0; display: grid; gap: 6px; }
 .vmap-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; max-height: 70vh; }

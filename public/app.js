@@ -291,6 +291,17 @@ function sessionButtons(id, { star = true } = {}) {
 const isCommitted = (i) => i.kind !== 'starred' && !i.allDay;
 // "I attended" — local.json attended: [sessionId]. Offered once the session has started.
 const isAttended = (id) => (state.local.attended || []).includes(id);
+// "↻ Repeats": other runs of the same session (same code without the -R/-R1 suffix) — for when you turn
+// up and it's full, or you're late. Works for any session, starred or not.
+function runsOf(s) {
+  const b = baseCode(s?.code);
+  return b ? state.sessions.filter((o) => o.code && baseCode(o.code) === b) : [];
+}
+function repeatsBtn(id) {
+  const s = state.byId.get(id);
+  const n = s ? runsOf(s).filter((o) => o.id !== id).length : 0;
+  return n ? `<button data-act="repeats" data-id="${esc(id)}" title="Other times this session runs">↻ Repeats (${n})</button>` : '';
+}
 // "🗺 Map": venue floor maps (your uploaded images + known links) and walking directions.
 function mapBtn(vk, where) {
   if (!vk || !VENUE_LABEL[vk]) return '';
@@ -419,6 +430,7 @@ function itemHTML(it, conflict) {
   if (it.sessionId) {
     if (it.kind !== 'invited') actions.push(sessionButtons(it.sessionId));
     actions.push(attendBtn(it.sessionId, it.start));
+    actions.push(repeatsBtn(it.sessionId));
   }
   if (it.localId) {
     actions.push(`<button data-act="edit-local" data-id="${esc(it.localId)}">Edit</button>`);
@@ -685,7 +697,7 @@ function renderResults() {
         ${s.abstract ? `<div class="abstract" data-act="toggle-abs">${esc(s.abstract)}</div>` : ''}
       </div>
       <div class="side">
-        ${sessionButtons(s.id)}${attendBtn(s.id, s.start)}${mapBtn(s.venueKey, [s.venue, s.room].filter(Boolean).join(' · '))}
+        ${sessionButtons(s.id)}${attendBtn(s.id, s.start)}${repeatsBtn(s.id)}${mapBtn(s.venueKey, [s.venue, s.room].filter(Boolean).join(' · '))}
       </div></div>`;
   }).join('');
   document.getElementById('cresults').innerHTML = (html || '<div class="card empty">No sessions match.</div>') +
@@ -879,6 +891,8 @@ document.addEventListener('click', async (ev) => {
         await awsWrite(on ? 'DELETE' : 'POST', on ? `favorites/${encodeURIComponent(id)}` : 'favorites', on ? undefined : { sessionIds: [id] }, on ? 'unstar' : 'star');
         toast(on ? 'Unstarred' : 'Starred'); rerender(); break;
       }
+      case 'repeats': state.repeatsFor = id; renderRepeats(); break;
+      case 'close-repeats': state.repeatsFor = null; renderRepeats(); break;
       case 'venue-map': state.venueMap = { venue: el.dataset.venue, where: el.dataset.where }; renderVenueMap(); break;
       case 'close-vmap': state.venueMap = null; renderVenueMap(); break;
       case 'vmap-zoom': el.classList.toggle('zoomed'); break;
@@ -961,7 +975,42 @@ document.addEventListener('click', async (ev) => {
 function rerender() {
   if (state.view === 'catalog') { renderHeader(); renderResults(); } else render();
   renderPanel();
+  renderRepeats();
 }
+
+// ---------------- repeats popout ----------------
+function renderRepeats() {
+  let el = document.getElementById('repeats');
+  const s = state.repeatsFor && state.byId.get(state.repeatsFor);
+  if (!s) { if (el) el.remove(); if (!panelId() && !state.venueMap) document.body.classList.remove('panel-open'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'repeats'; document.body.append(el); }
+  document.body.classList.add('panel-open');
+  // Check fit against your plan without this session (you'd be swapping it for a repeat).
+  const committed = allItems().filter((i) => isCommitted(i) && i.sessionId !== s.id);
+  const now = Date.now();
+  const others = runsOf(s).filter((o) => o.id !== s.id).sort((a, b) => (a.start || 0) - (b.start || 0));
+  const upcoming = others.filter((o) => !o.start || (o.end || o.start) > now), past = others.filter((o) => o.start && (o.end || o.start) <= now);
+  const when = (o) => (o.start ? `${fmtDay.format(o.start)} · ${fmtTime.format(o.start)}–${fmtTime.format(o.end || o.start)}` : 'Time TBA');
+  const row = (o) => {
+    const f = state.sched.reserved.has(o.id) ? { cls: 'ok', reason: 'booked' } : fitCheck(o, committed);
+    const live = o.start && o.start <= now && (o.end || o.start) > now;
+    return `<div class="run">
+      <div><b>${when(o)}</b> · ${sessLink(o.id, o.code)}${live ? ' <span class="chip warn">happening now</span>' : ''}</div>
+      <div class="small muted">📍 ${esc([o.venue, o.room].filter(Boolean).join(' · ') || 'Venue TBA')} · ${o.reservable ? esc(o.availability || 'reservable') : 'walk-up'} <span class="chip ${f.cls}">${esc(f.reason)}</span></div>
+      <div class="actions row">${sessionButtons(o.id)}${mapBtn(o.venueKey, [o.venue, o.room].filter(Boolean).join(' · '))}</div></div>`;
+  };
+  el.innerHTML = `<div class="panel-backdrop repeats-backdrop" data-act="close-repeats"></div>
+    <aside class="panel card repeats" role="dialog" aria-label="Other times for this session">
+      <div class="spread"><span class="row"><span class="code">↻ ${esc(baseCode(s.code))}</span><span class="chip">${others.length + 1} runs</span></span>
+        <button class="ghost icon" data-act="close-repeats" aria-label="Close">✕</button></div>
+      <h2 class="panel-title">${esc(s.title)}</h2>
+      <div class="muted small">This one: ${when(s)} · ${esc(s.venue || '')}</div>
+      <div><h3>Upcoming runs (${upcoming.length})</h3>
+        <div class="runs">${upcoming.map(row).join('') || '<p class="muted">No more runs after this one.</p>'}</div></div>
+      ${past.length ? `<details><summary class="muted small">Earlier runs (${past.length})</summary><div class="runs">${past.map(row).join('')}</div></details>` : ''}
+    </aside>`;
+}
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && state.repeatsFor && !state.venueMap) { ev.stopImmediatePropagation(); state.repeatsFor = null; renderRepeats(); } }, true);
 
 // ---------------- venue map popout ----------------
 // Floor plans published by venues are patchy, and AWS's own wayfinding maps live in the AWS Events app,
@@ -974,7 +1023,7 @@ const VENUE_LINKS = {
 function renderVenueMap() {
   let el = document.getElementById('vmap');
   const v = state.venueMap;
-  if (!v) { if (el) el.remove(); if (!panelId()) document.body.classList.remove('panel-open'); return; }
+  if (!v) { if (el) el.remove(); if (!panelId() && !state.repeatsFor) document.body.classList.remove('panel-open'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'vmap'; document.body.append(el); }
   document.body.classList.add('panel-open');
   const imgs = (state.maps || []).filter((m) => m.venue === v.venue);
@@ -1039,7 +1088,7 @@ function renderPanel() {
       <h2 class="panel-title">${esc(s.title)}</h2>
       <div class="muted">${s.start ? `${fmtDay.format(s.start)} · ${fmtTime.format(s.start)}–${fmtTime.format(s.end)} (${durLabel(mins(s.end - s.start))})` : 'Time TBA'}</div>
       <div class="muted">📍 ${esc([s.venue, s.room].filter(Boolean).join(' · ') || 'Venue TBA')}</div>
-      <div class="actions row">${sessionButtons(s.id)}${attendBtn(s.id, s.start)}${mapBtn(s.venueKey, [s.venue, s.room].filter(Boolean).join(' · '))}<button data-act="copy-code" data-code="${esc(s.code)}" title="Copy the session code to search the official catalog">Copy code</button></div>
+      <div class="actions row">${sessionButtons(s.id)}${attendBtn(s.id, s.start)}${repeatsBtn(s.id)}${mapBtn(s.venueKey, [s.venue, s.room].filter(Boolean).join(' · '))}<button data-act="copy-code" data-code="${esc(s.code)}" title="Copy the session code to search the official catalog">Copy code</button></div>
       ${s.speakers ? `<div><h3>Speakers</h3><p>${esc(s.speakers)}</p></div>` : ''}
       <div><h3>Description</h3><p class="abstract-full">${esc(s.abstract || 'No description provided.')}</p></div>
       ${tags.length ? `<dl class="tags">${tags.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
@@ -1059,6 +1108,7 @@ document.addEventListener('click', (ev) => {
   const a = ev.target.closest('a.sess-link');
   if (!a) return;
   ev.preventDefault();
+  if (state.repeatsFor) { state.repeatsFor = null; renderRepeats(); } // the panel sits underneath
   history.pushState({ fromApp: true }, '', a.getAttribute('href'));
   renderPanel();
 }, true);
