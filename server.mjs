@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 const PUBLIC = path.join(ROOT, 'public');
+const VERSION = JSON.parse(await fs.readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
 // 8484 is used by the Claude Code MCP sign-in; the API reserves 8484–8489 for local apps.
 const PORT = Number(process.env.PORT || 8485);
 const EVENT_ID = process.env.EVENT_ID || 'reinvent2026';
@@ -231,7 +232,9 @@ async function serveStatic(res, urlPath) {
   const file = path.normalize(path.join(PUBLIC, rel));
   if (!file.startsWith(PUBLIC)) return send(res, 403, 'Forbidden');
   try {
-    const buf = await fs.readFile(file);
+    let buf = await fs.readFile(file);
+    // app.js carries the version it was served at, so the page can tell when the server has moved on.
+    if (rel === 'app.js') buf = Buffer.from(buf.toString('utf8').replace('__APP_VERSION__', VERSION));
     send(res, 200, buf, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
   } catch { send(res, 404, 'Not found'); }
 }
@@ -296,7 +299,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/status') {
       const cat = await readJSON(FILES.catalog);
       const sch = await readJSON(FILES.schedule);
-      return send(res, 200, { eventId: EVENT_ID, signedIn: !!tokens, sync: syncState, catalogSyncedAt: cat?.syncedAt, scheduleSyncedAt: sch?.syncedAt });
+      return send(res, 200, { version: VERSION, eventId: EVENT_ID, signedIn: !!tokens, sync: syncState, catalogSyncedAt: cat?.syncedAt, scheduleSyncedAt: sch?.syncedAt });
     }
     if (p === '/api/data') {
       const [catalog, schedule, event, local] = await Promise.all([

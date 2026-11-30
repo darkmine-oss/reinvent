@@ -29,7 +29,7 @@ Tools: ListEvents, GetEvent, ListSessions, GetSession, GetSchedule, ReserveSessi
 - After writing via MCP, the app picks it up with "↻ Schedule".
 
 ## Offline (service worker, `public/sw.js`)
-App shell and `routes.json`: cache, refreshed in the background. `/api/data` + `/api/status`: network first, fall back to cache after 2.5 s with an `x-offline` header (header shows "Offline"). OSM tiles and `/maps/*`: cache first. Bump `VERSION` in `sw.js` to drop old shell/data caches.
+App shell, `routes.json`, `/api/data` + `/api/status`: network first, fall back to the saved copy after 2.5 s or offline (API responses get an `x-offline` header → header shows "Offline"). The app reloads once when an updated worker takes over. OSM tiles and `/maps/*`: cache first. Bump `VERSION` in `sw.js` to drop old shell/data caches.
 
 ## Map routes
 `public/routes.json` holds walking paths between every venue pair, precomputed from OpenStreetMap by `node scripts/build-routes.mjs [osm.json]` (reads `VENUES`/`VENUE_POS` from `public/app.js`; `DOORS` adds extra entrances such as the Venetian Expo–Sphere footbridge). Re-run after changing venues or pins. Ride legs stay straight dashed lines.

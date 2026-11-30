@@ -249,6 +249,12 @@ body.panel-open { overflow: hidden; }
 .vmap-links a { color: var(--accent); }
 
 /* starred sessions that have ended: upcoming repeats inline */
-.item.past .title, .item.past .time { opacity: .65; }
+.item.past { background: var(--surface-2); border-left-color: var(--border); }
+.item.past > .time, .item.past > div > :not(.missed) { opacity: .55; }
+.item.past > div > .actions { opacity: .85; } /* "I attended" stays easy to tap */
+.item.hotel-row.past > * { opacity: .55; }
+.hop.past { opacity: .5; color: var(--muted); font-weight: 400; }
+.ended-starred > summary { cursor: pointer; padding: 6px 2px; font-weight: 600; }
+.ended-starred[open] > summary { margin-bottom: 8px; }
 .missed { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); display: grid; gap: 8px; }
 .mini-run { display: grid; gap: 4px; }

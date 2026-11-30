@@ -175,6 +175,7 @@ function normSchedule(raw) {
 }
 
 // ---------------- state ----------------
+const APP_VERSION = '__APP_VERSION__'; // filled in by server.mjs from package.json
 const state = {
   status: null, event: null,
   sessions: [], byId: new Map(),
@@ -402,7 +403,12 @@ function renderHeader() {
   else if (st.catalogSyncedAt) bits.push(`${state.sessions.length.toLocaleString()} sessions · synced ${new Date(st.scheduleSyncedAt || st.catalogSyncedAt).toLocaleString()}`);
   else bits.push(st.signedIn ? 'Signed in — not synced yet' : 'Not signed in');
   if (state.offline) bits.unshift('📴 Offline — showing data saved on this device');
+  bits.push(`v${APP_VERSION}`);
   line.textContent = bits.join(' · ');
+  // Running code older than the server's? (e.g. a cached copy after a deploy) — offer a reload.
+  if (st.version && st.version !== APP_VERSION && !state.offline) {
+    line.insertAdjacentHTML('beforeend', ` · <button class="ghost small" data-act="reload-app">v${esc(st.version)} available — reload</button>`);
+  }
   actions.innerHTML = st.signedIn
     ? `<button data-act="sync-schedule" ${st.sync?.running ? 'disabled' : ''}>↻ Schedule</button>
        <button data-act="sync-all" ${st.sync?.running ? 'disabled' : ''}>↻ Full catalog</button>
@@ -424,7 +430,8 @@ function render() {
 }
 
 function itemHTML(it, conflict) {
-  if (it.kind === 'hotel') return `<div class="item k-hotel hotel-row"><div class="time">${fmtTime.format(it.start)}</div><div class="title">🏨 ${esc(it.title)}</div></div>`;
+  const done = !it.allDay && it.end <= Date.now(); // ended: greyed in the timeline (kept in place, not collapsed)
+  if (it.kind === 'hotel') return `<div class="item k-hotel hotel-row ${done ? 'past' : ''}"><div class="time">${fmtTime.format(it.start)}</div><div class="title">🏨 ${esc(it.title)}</div></div>`;
   const where = it.where || (it.venueKey ? VENUE_LABEL[it.venueKey] : '');
   const actions = [];
   if (it.sessionId) {
@@ -440,7 +447,7 @@ function itemHTML(it, conflict) {
   if (it.personalId) actions.push(`<button data-act="del-personal" data-id="${esc(it.personalId)}">Remove</button>`);
   actions.push(mapBtn(it.venueKey, where));
   const went = it.sessionId && isAttended(it.sessionId);
-  return `<div class="item k-${it.kind} ${conflict ? 'conflict' : ''} ${went ? 'attended' : ''}">
+  return `<div class="item k-${it.kind} ${conflict ? 'conflict' : ''} ${went ? 'attended' : ''} ${done ? 'past' : ''}">
     <div class="time">${it.allDay ? 'All day' : fmtTime.format(it.start)}${it.allDay ? '' : `<span class="end">${fmtTime.format(it.end)} · ${durLabel(mins(it.end - it.start))}</span>`}</div>
     <div>
       <div><span class="badge">${KIND_LABEL[it.kind]}</span>${went ? '<span class="chip ok">✓ attended</span> ' : ''}${it.pushed ? '<span class="chip">in re:Invent</span> ' : ''}${conflict ? '<span class="chip bad">overlap</span> ' : ''}${it.code ? `<span class="code muted">${esc(it.code)}</span> ` : ''}</div>
@@ -465,7 +472,8 @@ function renderDay() {
   const timeline = plan.steps.map((st) => {
     if (st.item) return itemHTML(st.item, plan.conflicts.has(st.item.key));
     const { from, to, gap, walk, status } = st;
-    if (gap < 0) return `<div class="hop bad">⚠ Overlaps by ${durLabel(-gap)}</div>`;
+    const done = to.start <= Date.now(); // this walk/gap is behind you
+    if (gap < 0) return `<div class="hop bad ${done ? 'past' : ''}">⚠ Overlaps by ${durLabel(-gap)}</div>`;
     const moving = from.venueKey && to.venueKey && from.venueKey !== to.venueKey;
     let txt = walk == null ? `${durLabel(gap)} gap · walking time unknown (set venue)`
       : moving ? `${isRide(from.venueKey, to.venueKey) ? '🚕' : '🚶'} ${VENUE_LABEL[from.venueKey]} → ${VENUE_LABEL[to.venueKey]} · ~${walk}m ${isRide(from.venueKey, to.venueKey) ? 'ride' : 'walk'} · ${durLabel(gap)} gap`
@@ -473,8 +481,8 @@ function renderDay() {
     if (status === 'bad') txt += ` — you'll be ~${walk - gap}m late`;
     else if (status === 'warn') txt += ' — tight';
     const spare = walk == null ? gap : gap - walk;
-    const btn = spare >= 30 ? ` <button data-act="new-meeting" data-start="${from.end + (moving ? walk * 60000 : 0)}" data-end="${to.start}" data-venue="${moving ? to.venueKey : from.venueKey}">+ meeting</button>` : '';
-    return `<div class="hop ${status === 'ok' ? '' : status}">${txt}${btn}</div>`;
+    const btn = spare >= 30 && !done ? ` <button data-act="new-meeting" data-start="${from.end + (moving ? walk * 60000 : 0)}" data-end="${to.start}" data-venue="${moving ? to.venueKey : from.venueKey}">+ meeting</button>` : '';
+    return `<div class="hop ${status === 'ok' ? '' : status} ${done ? 'past' : ''}">${txt}${btn}</div>`;
   }).join('');
 
   // A starred session that has ended and isn't marked attended shows its upcoming repeats inline.
@@ -489,15 +497,22 @@ function renderDay() {
         <div class="actions">${sessionButtons(o.id, { star: false })}</div></div>`;
     }).join('')}</div>`;
   };
-  const starred = plan.starred.map((s) => {
+  // Ended starred sessions are greyed and collapsed under "Ended (n)"; missed ones keep their repeats.
+  const starredItem = (s) => {
     const f = fitCheck(s, plan.committed);
-    const missed = s.end <= Date.now() && !isAttended(s.sessionId);
-    return `<div class="item k-starred ${missed ? 'past' : ''}"><div class="time">${fmtTime.format(s.start)}<span class="end">${fmtTime.format(s.end)}</span></div>
-      <div><div>${s.code ? `<span class="code muted">${esc(s.code)}</span> ` : ''}${missed ? '<span class="chip">ended</span>' : `<span class="chip ${f.cls}">${esc(f.reason)}</span>`}${isAttended(s.sessionId) ? ' <span class="chip ok">✓ attended</span>' : ''}</div>
+    const ended = s.end <= Date.now(), missed = ended && !isAttended(s.sessionId), onNow = !ended && s.start <= Date.now();
+    return `<div class="item k-starred ${ended ? 'past' : ''}"><div class="time">${fmtTime.format(s.start)}<span class="end">${fmtTime.format(s.end)}</span></div>
+      <div><div>${s.code ? `<span class="code muted">${esc(s.code)}</span> ` : ''}${ended ? '<span class="chip">ended</span>' : onNow ? `<span class="chip warn">on now · until ${fmtTime.format(s.end)}</span>` : `<span class="chip ${f.cls}">${esc(f.reason)}</span>`}${isAttended(s.sessionId) ? ' <span class="chip ok">✓ attended</span>' : ''}</div>
       <div class="title">${sessLink(s.sessionId, s.title)}</div><div class="meta">📍 ${esc(s.where || 'venue unknown')}</div>
       <div class="actions">${sessionButtons(s.sessionId)}${attendBtn(s.sessionId, s.start)}</div>
       ${missed ? missedRepeats(s) : ''}</div></div>`;
-  }).join('');
+  };
+  const endedStarred = plan.starred.filter((s) => s.end <= Date.now());
+  const withRepeats = endedStarred.filter((s) => !isAttended(s.sessionId) && runsOf(state.byId.get(s.sessionId)).some((o) => o.id !== s.sessionId && o.start > Date.now())).length;
+  const upcomingStarred = plan.starred.filter((s) => s.end > Date.now());
+  const starred = (endedStarred.length ? `<details class="ended-starred" ${state.endedStarredOpen ? 'open' : ''}>
+      <summary class="muted">Ended (${endedStarred.length})${withRepeats ? ` · ${withRepeats} with upcoming repeats` : ''}</summary>
+      <div class="stack">${endedStarred.map(starredItem).join('')}</div></details>` : '') + upcomingStarred.map(starredItem).join('');
 
   const free = plan.free.map((f) => `<div class="spread"><span><b>${fmtTime.format(f.start)}–${fmtTime.format(f.end)}</b> <span class="muted">${durLabel(mins(f.end - f.start))}${f.near ? ` · near ${VENUE_LABEL[f.near]}` : ''}</span></span>
     <button data-act="new-meeting" data-start="${f.start}" data-end="${Math.min(f.end, f.start + 3600000)}" data-venue="${f.near || ''}">+ meeting</button></div>`).join('');
@@ -528,7 +543,7 @@ function renderDay() {
         <div class="card pad stack"><h3>Free time for meetings</h3>
           <p class="small muted">Gaps of 30m+ between ${esc(state.local.settings?.dayStart || '08:00')} and ${esc(state.local.settings?.dayEnd || '18:30')}, after walking.</p>
           ${free || '<p class="muted">No free blocks — packed day.</p>'}</div>
-        <div class="card pad stack"><h3>Starred on this day (${plan.starred.length})</h3>
+        <div class="card pad stack"><h3>Starred on this day (${endedStarred.length ? `${upcomingStarred.length} upcoming · ${endedStarred.length} ended` : plan.starred.length})</h3>
           <p class="small muted">Checked against your booked sessions, meetings and walking times.</p>
           ${starred || '<p class="muted">No other starred sessions this day.</p>'}</div>
       </aside>
@@ -894,7 +909,7 @@ document.addEventListener('click', async (ev) => {
   const { act, id } = el.dataset;
   try {
     switch (act) {
-      case 'day': state.day = el.dataset.day; render(); break;
+      case 'day': state.day = el.dataset.day; state.endedStarredOpen = false; render(); break;
       case 'close-panel': closePanel(); break;
       case 'copy-code': await navigator.clipboard.writeText(el.dataset.code); toast(`Copied ${el.dataset.code}`); break;
       case 'toggle-abs': el.classList.toggle('open'); break;
@@ -907,6 +922,7 @@ document.addEventListener('click', async (ev) => {
       }
       case 'repeats': state.repeatsFor = id; renderRepeats(); break;
       case 'close-repeats': state.repeatsFor = null; renderRepeats(); break;
+      case 'reload-app': location.reload(); break;
       case 'venue-map': state.venueMap = { venue: el.dataset.venue, where: el.dataset.where }; renderVenueMap(); break;
       case 'close-vmap': state.venueMap = null; renderVenueMap(); break;
       case 'vmap-zoom': el.classList.toggle('zoomed'); break;
@@ -1024,6 +1040,7 @@ function renderRepeats() {
       ${past.length ? `<details><summary class="muted small">Earlier runs (${past.length})</summary><div class="runs">${past.map(row).join('')}</div></details>` : ''}
     </aside>`;
 }
+document.addEventListener('toggle', (ev) => { if (ev.target.matches?.('details.ended-starred')) state.endedStarredOpen = ev.target.open; }, true);
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && state.repeatsFor && !state.venueMap) { ev.stopImmediatePropagation(); state.repeatsFor = null; renderRepeats(); } }, true);
 
 // ---------------- venue map popout ----------------
@@ -1152,7 +1169,13 @@ async function pollSync() {
 })();
 
 // Offline support (public/sw.js): cache the app and the last data so it opens without signal.
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // When an updated service worker takes over (after a deploy), reload once so the new code shows.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 
 // When the phone wakes or signal returns, quietly fetch fresh data — unless you're mid-edit.
 let lastRefresh = Date.now();
