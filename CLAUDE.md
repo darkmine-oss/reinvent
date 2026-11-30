@@ -9,7 +9,13 @@ Local web app + data for planning AWS re:Invent 2026 (Las Vegas, Nov 30 – Dec 
 - `catalog.json` — raw ListSessions output `{ syncedAt, totalCount, sessions: [...] }`
 - `schedule.json` — raw GetSchedule output `{ syncedAt, schedule }` (reservations, favorites, personal time, invites)
 - `event.json` — GetEvent output
-- `local.json` — app-owned: `events` (meetings / calendar imports / personal blocks, ISO UTC times, `venue` key), `walking` (minute overrides keyed `a|b` in the VENUES order from `public/app.js`), `settings` (`dayStart`, `dayEnd`, `homeVenue`), `picks` (session IDs the user plans to attend without a reservation — walk-ups and full sessions; shown as "Going"), `attended` (session IDs the user marked "I attended"), `inviteTimes` (`{ sessionId: { start, end, note } }` — trims an invite to the part the user will attend)
+- `local.json` — app-owned. An open browser tab holds its own copy and overwrites the file on its next save, so after editing by hand, reload the app before changing anything in it:
+  - `events`: `[{ id, title, start, end, kind, venue, location, notes, pushed? }]`. `start`/`end` are ISO UTC (`2026-12-01T01:00:00.000Z` = 5:00 pm PT on Nov 30). `kind` ∈ `meeting | meal | personal | calendar`. `venue` is a venue key (below); `location` is free text (room, level). `id` is any unique string. `pushed: true` means it was also added as re:Invent personal time.
+  - `picks`: session IDs the user plans to attend without a reservation (walk-ups, full sessions); shown as "Going".
+  - `attended`: session IDs the user marked "I attended".
+  - `inviteTimes`: `{ sessionId: { start, end, note } }` (ISO UTC) — trims an invite to the part the user will attend.
+  - `walking`: minute overrides keyed `a|b`, ordered as in `VENUES` in `public/app.js`. `rides`: pairs ridden rather than walked (see Walking model).
+  - `settings`: `dayStart` / `dayEnd` (`"HH:MM"`, PT; defaults `08:00` / `18:30`), `homeVenue` (venue key of the user's hotel).
 - `.tokens.json` — OAuth tokens (mode 600). Never print or commit.
 
 All times are displayed in America/Los_Angeles. API fields are optional; `normSession` / `normSchedule` in `public/app.js` read them defensively.
@@ -23,11 +29,17 @@ Tools: ListEvents, GetEvent, ListSessions, GetSession, GetSchedule, ReserveSessi
 
 ## Walking model
 Ride legs (Uber/taxi, not counted as walking): AREA15 always, plus `local.json` `rides` (default `["sphere|vanderpump"]`), ~15 min.
-Venue keys: wynn, venetian, sphere, vanderpump (Soleia rooftop, ex-Cromwell), area15 (rideshare), forum (Caesars Forum), caesars (Palace), bellagio, cosmo, aria, mgm, mandalay. Defaults in `DEFAULT_WALK` (`public/app.js`); ~100 steps/min, ~75 m/min.
+Venue keys: wynn, venetian, ti (Treasure Island), sphere, vanderpump (Soleia rooftop, ex-Cromwell), area15 (rideshare), forum (Caesars Forum), caesars (Palace), bellagio, cosmo, aria, mgm, mandalay. Defaults in `DEFAULT_WALK` (`public/app.js`); ~100 steps/min, ~75 m/min.
+
+## First run (new user)
+1. `npm start`, open http://localhost:8485, "Sign in with AWS Builder ID" — the first sign-in syncs the catalog and schedule into `data/`.
+2. In Claude Code, run `/mcp` and sign in to `awsevents` (separate sign-in, callback port 8484).
+3. Set hotel and day hours in the "Walking times" tab (or `settings` in `local.json`).
 
 ## Hosting (Railway)
 `server.mjs` runs in hosted mode when `RAILWAY_ENVIRONMENT` is set (or `HOST` is non-loopback): listens on `0.0.0.0`, requires `APP_PASSWORD` (HTTP Basic Auth, any username; `/healthz` is open), and disables `/login` (Builder ID only redirects to localhost).
 - Railway vars: `APP_PASSWORD`, `DATA_DIR=/data` (volume mounted at `/data`), `EVENTS_REFRESH_TOKEN` (from local `data/.tokens.json`; seeds the volume on first boot, then the volume copy wins).
-- `data/` is never uploaded (`.gitignore`, `.railwayignore`). `npm run push -- <url>` (with `APP_PASSWORD` env) uploads `local.json` and starts a full sync there.
+- `data/` is never uploaded (`.gitignore`, `.railwayignore`). Set `REMOTE_URL` and `APP_PASSWORD` in the environment for the scripts below (or pass the URL as the first argument).
+- **Editing the plan when a hosted copy is in use:** the hosted `local.json` is the source of truth (the user edits it from their phone). Always `npm run pull` first (saves the previous file as `data/local.json.bak`), edit `data/local.json`, then `npm run push`. Push replaces the hosted copy wholesale — never push without pulling first. Push starts a full sync only if the server has never synced.
 - Hosted "Sign out" forgets the token without revoking it (it's shared with the local app). Signing out locally revokes it for both.
 - Once hosted, treat the Railway copy's `local.json` as the source of truth; `npm run push` overwrites it.

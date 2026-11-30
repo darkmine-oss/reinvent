@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "dev": "node --watch server.mjs",
-    "push": "node scripts/push-local.mjs"
+    "push": "node scripts/push-local.mjs",
+    "pull": "node scripts/pull-local.mjs"
   }
 }

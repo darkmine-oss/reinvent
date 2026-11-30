@@ -1,14 +1,17 @@
-// Uploads data/local.json (meetings, picks, walking overrides, settings) to the hosted
-// planner and starts a full catalog + schedule sync there.
-// Usage: APP_PASSWORD=... node scripts/push-local.mjs https://your-app.up.railway.app
+// Uploads data/local.json (meetings, picks, attended, settings…) to the hosted planner,
+// replacing its copy. Run `npm run pull` first if you've used the hosted app since.
+// Starts a full catalog + schedule sync only if the server has never synced.
+// Usage: APP_PASSWORD=... node scripts/push-local.mjs <url>   (or set REMOTE_URL)
 import fs from 'node:fs/promises';
-const base = (process.argv[2] || process.env.REMOTE_URL || '').replace(/\/$/, '');
-if (!base || !process.env.APP_PASSWORD) { console.error('Usage: APP_PASSWORD=... node scripts/push-local.mjs <url>'); process.exit(1); }
-const auth = { authorization: 'Basic ' + Buffer.from(':' + process.env.APP_PASSWORD).toString('base64') };
-const local = await fs.readFile(new URL('../data/local.json', import.meta.url), 'utf8');
-const put = await fetch(`${base}/api/local`, { method: 'PUT', headers: { ...auth, 'content-type': 'application/json' }, body: local });
-if (!put.ok) { console.error(`PUT /api/local → ${put.status} ${await put.text()}`); process.exit(1); }
-const status = await (await fetch(`${base}/api/status`, { headers: auth })).json();
-if (!status.signedIn) { console.error('Uploaded local.json, but the server has no token — set EVENTS_REFRESH_TOKEN and redeploy.'); process.exit(1); }
-const sync = await fetch(`${base}/api/sync`, { method: 'POST', headers: auth });
-console.log(`Uploaded local.json; sync ${sync.ok ? 'started' : `failed (${sync.status})`}. Watch progress in the app header.`);
+import { remote, LOCAL_FILE } from './remote.mjs';
+
+const { base, call } = remote('push-local.mjs');
+try {
+  await call('PUT', '/api/local', await fs.readFile(LOCAL_FILE, 'utf8'));
+  const status = await call('GET', '/api/status');
+  if (!status.signedIn) { console.error('Uploaded local.json, but the server has no token — set EVENTS_REFRESH_TOKEN and redeploy.'); process.exit(1); }
+  if (!status.catalogSyncedAt) {
+    await call('POST', '/api/sync');
+    console.log(`Uploaded local.json to ${base}; first sync started — watch progress in the app header.`);
+  } else console.log(`Uploaded local.json to ${base}.`);
+} catch (e) { console.error(e.message); process.exit(1); }
