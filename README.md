@@ -4,6 +4,10 @@ A small web app for planning your week at AWS re:Invent 2026 (Las Vegas, Nov 30 
 
 Not affiliated with or endorsed by AWS.
 
+![Day view: stats, a map of the day's route along real walking paths, and the stops in order](docs/screenshots/map.png)
+
+![Route timeline with walking gaps between sessions, free time for meetings, and starred sessions checked against the plan](docs/screenshots/day.png)
+
 ## Features
 - **My days**: reservations, starred sessions, invites, your own meetings and blocks on one timeline per day. Shows walking time between venues, flags clashes and gaps that are too tight, and suggests free slots.
 - **Catalog**: search and filter all sessions by day, venue, type, level, starred, booked, in your plan or attended. Includes a "fits my day" filter.
