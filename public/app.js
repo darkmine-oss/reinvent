@@ -273,6 +273,13 @@ function sessionButtons(id, { star = true } = {}) {
 }
 
 const isCommitted = (i) => i.kind !== 'starred' && !i.allDay;
+// "I attended" — local.json attended: [sessionId]. Offered once the session has started.
+const isAttended = (id) => (state.local.attended || []).includes(id);
+function attendBtn(id, start) {
+  const on = isAttended(id);
+  if (!on && start && start > Date.now()) return '';
+  return `<button class="${on ? 'attended-btn on' : 'attended-btn'}" data-act="attended" data-id="${esc(id)}" title="${on ? 'Unmark as attended' : 'Mark that you went to this session'}">${on ? '✓ Attended' : 'I attended'}</button>`;
+}
 function dayWindow(day) {
   const s = state.local.settings || {};
   return { from: fromDayHM(day, s.dayStart || '08:00'), to: fromDayHM(day, s.dayEnd || '18:30') };
@@ -388,6 +395,7 @@ function itemHTML(it, conflict) {
   const actions = [];
   if (it.sessionId) {
     if (it.kind !== 'invited') actions.push(sessionButtons(it.sessionId));
+    actions.push(attendBtn(it.sessionId, it.start));
   }
   if (it.localId) {
     actions.push(`<button data-act="edit-local" data-id="${esc(it.localId)}">Edit</button>`);
@@ -395,10 +403,11 @@ function itemHTML(it, conflict) {
     if (!it.pushed && state.status?.signedIn) actions.push(`<button data-act="push-local" data-id="${esc(it.localId)}" title="Add as personal time in your re:Invent schedule">Block in re:Invent</button>`);
   }
   if (it.personalId) actions.push(`<button data-act="del-personal" data-id="${esc(it.personalId)}">Remove</button>`);
-  return `<div class="item k-${it.kind} ${conflict ? 'conflict' : ''}">
+  const went = it.sessionId && isAttended(it.sessionId);
+  return `<div class="item k-${it.kind} ${conflict ? 'conflict' : ''} ${went ? 'attended' : ''}">
     <div class="time">${it.allDay ? 'All day' : fmtTime.format(it.start)}${it.allDay ? '' : `<span class="end">${fmtTime.format(it.end)} · ${durLabel(mins(it.end - it.start))}</span>`}</div>
     <div>
-      <div><span class="badge">${KIND_LABEL[it.kind]}</span>${it.pushed ? '<span class="chip">in re:Invent</span> ' : ''}${conflict ? '<span class="chip bad">overlap</span> ' : ''}${it.code ? `<span class="code muted">${esc(it.code)}</span> ` : ''}</div>
+      <div><span class="badge">${KIND_LABEL[it.kind]}</span>${went ? '<span class="chip ok">✓ attended</span> ' : ''}${it.pushed ? '<span class="chip">in re:Invent</span> ' : ''}${conflict ? '<span class="chip bad">overlap</span> ' : ''}${it.code ? `<span class="code muted">${esc(it.code)}</span> ` : ''}</div>
       <div class="title">${it.sessionId ? sessLink(it.sessionId, it.title) : esc(it.title)}</div>
       <div class="meta">${where ? `📍 ${esc(where)}` : '<span class="chip warn">venue unknown</span>'}${it.notes ? ` · ${esc(it.notes)}` : ''}</div>
       ${actions.length ? `<div class="actions">${actions.join('')}</div>` : ''}
@@ -565,7 +574,7 @@ function renderCatalog() {
       </div>
       <div class="row small">
         <label class="row" style="display:flex"><input type="checkbox" id="cfits" ${q.fits ? 'checked' : ''}> Only sessions that fit my plan (incl. walking)</label>
-        <select id="conly"><option value="">All sessions</option><option value="starred" ${q.only === 'starred' ? 'selected' : ''}>Starred</option><option value="booked" ${q.only === 'booked' ? 'selected' : ''}>Booked</option><option value="plan" ${q.only === 'plan' ? 'selected' : ''}>In my plan</option><option value="neither" ${q.only === 'neither' ? 'selected' : ''}>Not starred/booked</option></select>
+        <select id="conly"><option value="">All sessions</option><option value="starred" ${q.only === 'starred' ? 'selected' : ''}>Starred</option><option value="booked" ${q.only === 'booked' ? 'selected' : ''}>Booked</option><option value="plan" ${q.only === 'plan' ? 'selected' : ''}>In my plan</option><option value="attended" ${q.only === 'attended' ? 'selected' : ''}>Attended (${(state.local.attended || []).length})</option><option value="neither" ${q.only === 'neither' ? 'selected' : ''}>Not starred/booked</option></select>
         <span class="muted" id="ccount"></span>
       </div>
     </div>
@@ -588,6 +597,7 @@ function renderResults() {
     if (q.only === 'starred' && !fav) return false;
     if (q.only === 'booked' && !res) return false;
     if (q.only === 'plan' && !(state.local.picks || []).includes(s.id)) return false;
+    if (q.only === 'attended' && !isAttended(s.id)) return false;
     if (q.only === 'neither' && (fav || res)) return false;
     if (terms.length) {
       s._hay ??= [s.title, s.code, s.abstract, s.speakers, s.services, s.topics, s.tracks, s.type].join(' ').toLowerCase();
@@ -609,7 +619,7 @@ function renderResults() {
         ${s.abstract ? `<div class="abstract" data-act="toggle-abs">${esc(s.abstract)}</div>` : ''}
       </div>
       <div class="side">
-        ${sessionButtons(s.id)}
+        ${sessionButtons(s.id)}${attendBtn(s.id, s.start)}
       </div></div>`;
   }).join('');
   document.getElementById('cresults').innerHTML = (html || '<div class="card empty">No sessions match.</div>') +
@@ -803,6 +813,12 @@ document.addEventListener('click', async (ev) => {
         await awsWrite(on ? 'DELETE' : 'POST', on ? `favorites/${encodeURIComponent(id)}` : 'favorites', on ? undefined : { sessionIds: [id] }, on ? 'unstar' : 'star');
         toast(on ? 'Unstarred' : 'Starred'); rerender(); break;
       }
+      case 'attended': {
+        const went = new Set(state.local.attended || []);
+        if (went.has(id)) went.delete(id); else went.add(id);
+        state.local.attended = [...went]; await saveLocal();
+        toast(went.has(id) ? 'Marked as attended' : 'Unmarked'); rerender(); break;
+      }
       case 'pick': {
         const picks = new Set(state.local.picks || []);
         if (picks.has(id)) picks.delete(id); else picks.add(id);
@@ -898,7 +914,7 @@ function renderPanel() {
       <h2 class="panel-title">${esc(s.title)}</h2>
       <div class="muted">${s.start ? `${fmtDay.format(s.start)} · ${fmtTime.format(s.start)}–${fmtTime.format(s.end)} (${durLabel(mins(s.end - s.start))})` : 'Time TBA'}</div>
       <div class="muted">📍 ${esc([s.venue, s.room].filter(Boolean).join(' · ') || 'Venue TBA')}</div>
-      <div class="actions row">${sessionButtons(s.id)}<button data-act="copy-code" data-code="${esc(s.code)}" title="Copy the session code to search the official catalog">Copy code</button></div>
+      <div class="actions row">${sessionButtons(s.id)}${attendBtn(s.id, s.start)}<button data-act="copy-code" data-code="${esc(s.code)}" title="Copy the session code to search the official catalog">Copy code</button></div>
       ${s.speakers ? `<div><h3>Speakers</h3><p>${esc(s.speakers)}</p></div>` : ''}
       <div><h3>Description</h3><p class="abstract-full">${esc(s.abstract || 'No description provided.')}</p></div>
       ${tags.length ? `<dl class="tags">${tags.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}

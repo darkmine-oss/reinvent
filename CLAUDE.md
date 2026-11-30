@@ -9,7 +9,7 @@ Local web app + data for planning AWS re:Invent 2026 (Las Vegas, Nov 30 – Dec 
 - `catalog.json` — raw ListSessions output `{ syncedAt, totalCount, sessions: [...] }`
 - `schedule.json` — raw GetSchedule output `{ syncedAt, schedule }` (reservations, favorites, personal time, invites)
 - `event.json` — GetEvent output
-- `local.json` — app-owned: `events` (meetings / calendar imports / personal blocks, ISO UTC times, `venue` key), `walking` (minute overrides keyed `a|b` in the VENUES order from `public/app.js`), `settings` (`dayStart`, `dayEnd`, `homeVenue`), `picks` (session IDs the user plans to attend without a reservation — walk-ups and full sessions; shown as "Going"), `inviteTimes` (`{ sessionId: { start, end, note } }` — trims an invite to the part the user will attend)
+- `local.json` — app-owned: `events` (meetings / calendar imports / personal blocks, ISO UTC times, `venue` key), `walking` (minute overrides keyed `a|b` in the VENUES order from `public/app.js`), `settings` (`dayStart`, `dayEnd`, `homeVenue`), `picks` (session IDs the user plans to attend without a reservation — walk-ups and full sessions; shown as "Going"), `attended` (session IDs the user marked "I attended"), `inviteTimes` (`{ sessionId: { start, end, note } }` — trims an invite to the part the user will attend)
 - `.tokens.json` — OAuth tokens (mode 600). Never print or commit.
 
 All times are displayed in America/Los_Angeles. API fields are optional; `normSession` / `normSchedule` in `public/app.js` read them defensively.

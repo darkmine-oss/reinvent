@@ -1,13 +1,14 @@
 :root {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --border: #dde1e7;
-  --text: #161d26;
-  --muted: #5f6b7a;
-  --accent: #e07b00;
-  --accent-ink: #161d26;
-  --accent-soft: #fff1dd;
+  /* Warm beige ground, black text, maroon accent. Category colours (booked, starred, …) unchanged. */
+  --bg: #f3ebdd;
+  --surface: #fbf7ef;
+  --surface-2: #efe5d3;
+  --border: #ddd0ba;
+  --text: #141110;
+  --muted: #5e544a;
+  --accent: #7b1e2e;
+  --accent-ink: #fbf7ef;
+  --accent-soft: #f2dfdc;
   --ok: #1d7a46;
   --ok-soft: #e3f4ea;
   --warn: #9a5b00;
@@ -21,26 +22,8 @@
   --meeting: #db2777;
   --calendar: #64748b;
   --radius: 10px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 8%);
+  --shadow: 0 1px 2px rgb(60 40 20 / 7%), 0 1px 3px rgb(60 40 20 / 9%);
   color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0f141a; --surface: #161d26; --surface-2: #1e2732; --border: #2b3643;
-    --text: #e8edf3; --muted: #94a1b2; --accent: #ff9900; --accent-soft: #3a2a10;
-    --ok: #4ade80; --ok-soft: #12311f; --warn: #fbbf24; --warn-soft: #3a2d0c;
-    --bad: #f87171; --bad-soft: #3b1616; --booked: #60a5fa; --starred: #ff9900;
-    --invited: #a78bfa; --personal: #2dd4bf; --meeting: #f472b6; --calendar: #94a3b8;
-    --shadow: none; color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0f141a; --surface: #161d26; --surface-2: #1e2732; --border: #2b3643;
-  --text: #e8edf3; --muted: #94a1b2; --accent: #ff9900; --accent-soft: #3a2a10;
-  --ok: #4ade80; --ok-soft: #12311f; --warn: #fbbf24; --warn-soft: #3a2d0c;
-  --bad: #f87171; --bad-soft: #3b1616; --booked: #60a5fa; --starred: #ff9900;
-  --invited: #a78bfa; --personal: #2dd4bf; --meeting: #f472b6; --calendar: #94a3b8;
-  --shadow: none; color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -83,7 +66,7 @@ label > input, label > select, label > textarea { font-size: 14px; }
 }
 .brand { display: flex; align-items: center; gap: 12px; }
 .logo {
-  width: 34px; height: 34px; border-radius: 8px; background: #ff9900; color: #161d26; font-weight: 800;
+  width: 34px; height: 34px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 800;
   display: grid; place-items: center; font-size: 15px;
 }
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -171,6 +154,7 @@ main { padding: 20px; max-width: 1280px; margin: 0 auto; }
 .star { font-size: 18px; line-height: 1; padding: 4px 9px; color: var(--muted); }
 .star.on { color: var(--starred); border-color: var(--starred); }
 .going-btn.on { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.attended-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .booked-btn.on { background: var(--booked); border-color: var(--booked); color: #fff; }
 
 /* forms */
