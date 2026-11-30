@@ -247,3 +247,8 @@ body.panel-open { overflow: hidden; }
 .vmap-add { justify-self: start; cursor: pointer; }
 .vmap-links { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .vmap-links a { color: var(--accent); }
+
+/* starred sessions that have ended: upcoming repeats inline */
+.item.past .title, .item.past .time { opacity: .65; }
+.missed { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); display: grid; gap: 8px; }
+.mini-run { display: grid; gap: 4px; }

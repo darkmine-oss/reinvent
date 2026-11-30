@@ -477,12 +477,26 @@ function renderDay() {
     return `<div class="hop ${status === 'ok' ? '' : status}">${txt}${btn}</div>`;
   }).join('');
 
+  // A starred session that has ended and isn't marked attended shows its upcoming repeats inline.
+  const allCommitted = allItems().filter(isCommitted);
+  const missedRepeats = (s) => {
+    const self = state.byId.get(s.sessionId);
+    const later = runsOf(self).filter((o) => o.id !== s.sessionId && o.start > Date.now()).sort((a, b) => a.start - b.start);
+    if (!later.length) return '<div class="missed small muted">Missed — no later runs.</div>';
+    return `<div class="missed"><div class="small"><b>Missed it?</b> Upcoming repeats:</div>${later.map((o) => {
+      const f = state.sched.reserved.has(o.id) ? { cls: 'ok', reason: 'booked' } : fitCheck(o, allCommitted);
+      return `<div class="mini-run"><div class="small"><b>${fmtDay.format(o.start)} · ${fmtTime.format(o.start)}</b> · ${sessLink(o.id, o.code)} · ${esc(o.venue || '')} <span class="chip ${f.cls}">${esc(f.reason)}</span></div>
+        <div class="actions">${sessionButtons(o.id, { star: false })}</div></div>`;
+    }).join('')}</div>`;
+  };
   const starred = plan.starred.map((s) => {
     const f = fitCheck(s, plan.committed);
-    return `<div class="item k-starred"><div class="time">${fmtTime.format(s.start)}<span class="end">${fmtTime.format(s.end)}</span></div>
-      <div><div>${s.code ? `<span class="code muted">${esc(s.code)}</span> ` : ''}<span class="chip ${f.cls}">${esc(f.reason)}</span></div>
+    const missed = s.end <= Date.now() && !isAttended(s.sessionId);
+    return `<div class="item k-starred ${missed ? 'past' : ''}"><div class="time">${fmtTime.format(s.start)}<span class="end">${fmtTime.format(s.end)}</span></div>
+      <div><div>${s.code ? `<span class="code muted">${esc(s.code)}</span> ` : ''}${missed ? '<span class="chip">ended</span>' : `<span class="chip ${f.cls}">${esc(f.reason)}</span>`}${isAttended(s.sessionId) ? ' <span class="chip ok">✓ attended</span>' : ''}</div>
       <div class="title">${sessLink(s.sessionId, s.title)}</div><div class="meta">📍 ${esc(s.where || 'venue unknown')}</div>
-      <div class="actions">${sessionButtons(s.sessionId)}</div></div></div>`;
+      <div class="actions">${sessionButtons(s.sessionId)}${attendBtn(s.sessionId, s.start)}</div>
+      ${missed ? missedRepeats(s) : ''}</div></div>`;
   }).join('');
 
   const free = plan.free.map((f) => `<div class="spread"><span><b>${fmtTime.format(f.start)}–${fmtTime.format(f.end)}</b> <span class="muted">${durLabel(mins(f.end - f.start))}${f.near ? ` · near ${VENUE_LABEL[f.near]}` : ''}</span></span>
