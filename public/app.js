@@ -227,7 +227,10 @@ function allItems() {
   for (const s of state.sched.invited) {
     // Pickup windows (e.g. a 6h wristband pickup) aren't commitments — list them with the all-day items.
     const window = /pick\s*-?up/i.test(s.title) && s.end - s.start >= 3 * 3600000;
-    items.push({ ...sessItem(s), kind: 'invited', allDay: s.allDay || window, title: window ? `${s.title} (${fmtTime.format(s.start)}–${fmtTime.format(s.end)})` : s.title });
+    // local.json inviteTimes[sessionId] = { start, end, note } trims an invite to the part you'll attend.
+    const o = state.local.inviteTimes?.[s.id];
+    const t = o ? { start: parseTime(o.start) ?? s.start, end: parseTime(o.end) ?? s.end } : {};
+    items.push({ ...sessItem(s), ...t, kind: 'invited', allDay: !o && (s.allDay || window), title: window && !o ? `${s.title} (${fmtTime.format(s.start)}–${fmtTime.format(s.end)})` : s.title, ...(o?.note ? { notes: o.note } : {}) });
     seen.add(s.id);
   }
   for (const id of state.local.picks || []) {

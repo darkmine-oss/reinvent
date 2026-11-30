@@ -17,6 +17,13 @@ const API = 'https://api.awsevents.com/v1';
 const OAUTH = 'https://oauth.awsevents.com/oauth2';
 const CLIENT_ID = '7vmom55m1qstvq8i71ph127bfq';
 const REDIRECT_URI = `http://localhost:${PORT}/callback`;
+// Hosted mode (Railway): listen publicly, require APP_PASSWORD (HTTP Basic Auth).
+// Builder ID only redirects to localhost, so sign in locally and seed the hosted
+// server with EVENTS_REFRESH_TOKEN (see CLAUDE.md "Hosting").
+const HOST = process.env.HOST || (process.env.RAILWAY_ENVIRONMENT ? '0.0.0.0' : '127.0.0.1');
+const HOSTED = !['127.0.0.1', 'localhost', '::1'].includes(HOST);
+const APP_PASSWORD = process.env.APP_PASSWORD || '';
+if (HOSTED && !APP_PASSWORD) { console.error('APP_PASSWORD must be set when listening on a public interface.'); process.exit(1); }
 
 const FILES = {
   tokens: path.join(DATA, '.tokens.json'),
@@ -55,6 +62,17 @@ async function readBody(req) {
 // ---------- auth ----------
 const pending = new Map(); // state -> verifier
 let tokens = await readJSON(FILES.tokens);
+// Seed from env on first boot; afterwards the refreshed tokens on the volume win.
+if (!tokens && process.env.EVENTS_REFRESH_TOKEN) tokens = { refresh_token: process.env.EVENTS_REFRESH_TOKEN, expires_at: 0 };
+
+const sha = (v) => crypto.createHash('sha256').update(v).digest();
+function authorized(req) {
+  const m = (req.headers.authorization || '').match(/^Basic\s+(.+)$/i);
+  if (!m) return false;
+  const decoded = Buffer.from(m[1], 'base64').toString('utf8');
+  const pass = decoded.slice(decoded.indexOf(':') + 1); // any username
+  return crypto.timingSafeEqual(sha(pass), sha(APP_PASSWORD));
+}
 
 async function tokenRequest(params) {
   const r = await fetch(`${OAUTH}/token`, {
@@ -165,6 +183,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   const p = url.pathname;
   try {
+    if (p === '/healthz') return send(res, 200, 'ok');
+    if (APP_PASSWORD && !authorized(req)) return send(res, 401, 'Password required', { 'www-authenticate': 'Basic realm="re:Invent Planner", charset="UTF-8"' });
+    if (HOSTED && (p === '/login' || p === '/callback')) {
+      return send(res, 400, 'Builder ID sign-in only works on the local app (it redirects to localhost).\nSign in locally, then set EVENTS_REFRESH_TOKEN on the hosted server and restart it.');
+    }
     if (p === '/login') {
       const verifier = b64url(crypto.randomBytes(48));
       const state = b64url(crypto.randomBytes(16));
@@ -204,7 +227,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/sync/schedule' && req.method === 'POST') return send(res, 200, await syncSchedule());
     if (p === '/api/local' && req.method === 'PUT') { await writeJSON(FILES.local, await readBody(req)); return send(res, 200, { ok: true }); }
     if (p === '/api/logout' && req.method === 'POST') {
-      if (tokens?.refresh_token) {
+      // Hosted copy shares the local app's refresh token — forget it there, don't revoke it.
+      if (tokens?.refresh_token && !HOSTED) {
         await fetch(`${OAUTH}/revoke`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: CLIENT_ID, token: tokens.refresh_token }) }).catch(() => {});
       }
       tokens = null;
@@ -226,6 +250,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  re:Invent planner → http://localhost:${PORT}\n  event: ${EVENT_ID}  signed in: ${!!tokens}\n`);
+server.listen(PORT, HOST, () => {
+  console.log(`\n  re:Invent planner → http://${HOSTED ? HOST : 'localhost'}:${PORT}${HOSTED ? '  (hosted, password required)' : ''}\n  event: ${EVENT_ID}  signed in: ${!!tokens}\n`);
 });
