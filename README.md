@@ -10,7 +10,9 @@ Not affiliated with or endorsed by AWS.
 - **Book, star and cancel** sessions and add personal time straight to your official re:Invent schedule.
 - **Plan walk-ups** ("+ Plan") for sessions you'll attend without a reservation, and mark sessions **"I attended"** as you go.
 - **Add events**: meetings, meals and personal blocks, or import an `.ics` export from Google, Outlook or Apple Calendar.
-- **Walking times** across the Strip venues, editable, with rideshare legs. A map of each day's route.
+- **Walking times** across the Strip venues, editable, with rideshare legs. A map of each day's route that follows real walking paths (footbridges included), from OpenStreetMap.
+- **Venue maps**: a 🗺 Map button on every session opens the room, walking directions and the floor maps you've added for that venue (for example, screenshots from the AWS Events app).
+- **Works offline**: once opened, the app loads instantly from your phone's cache and shows your last-synced plan with no signal. Add it to your home screen for an app-like icon.
 - **Export** your plan as an `.ics` file.
 
 ## Run it locally
@@ -41,8 +43,15 @@ Hosting lets you use the planner from your phone during the week, with live book
    export REMOTE_URL=https://<your-app>.up.railway.app APP_PASSWORD=...
    npm run push
    ```
-5. Open the URL. The browser asks for a password: any username, plus your `APP_PASSWORD`.
+5. Open the URL and sign in with your `APP_PASSWORD`. You stay signed in on that device for months.
 
 Once you're hosted, edit your plan in the hosted app. To change it from your laptop (or with Claude), run `npm run pull` first, edit `data/local.json`, then `npm run push`. Push replaces the hosted copy.
 
 **Security:** the hosted server holds a token that can book and cancel sessions on your account, protected only by `APP_PASSWORD`. Use a long password and keep the URL to yourself. "Sign out" on the hosted copy forgets the token without revoking it. Signing out in the local app revokes it everywhere.
+
+## License
+Copyright (C) 2026 Tamara Vasey
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY; see [LICENSE](LICENSE) for details.
+
+Map tiles and walking-route data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. `public/routes.json` is derived from OpenStreetMap and is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/).

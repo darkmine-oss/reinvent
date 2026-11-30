@@ -186,10 +186,25 @@ const state = {
 };
 
 async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try {
+    r = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  } catch {
+    throw new Error(navigator.onLine === false ? 'You’re offline — try again when you have signal' : 'Couldn’t reach the server');
+  }
+  if (method === 'GET' && (url === '/api/data' || url === '/api/status')) state.offline = !!r.headers.get('x-offline');
   const j = await r.json().catch(() => ({}));
+  // Hosted copy: the session cookie expired or was cleared — go to the sign-in page.
+  if (r.status === 401 && j.signin) { location.href = `/signin?next=${encodeURIComponent(location.pathname + location.hash)}`; await new Promise(() => {}); }
   if (!r.ok) throw Object.assign(new Error(j.message || `Request failed (${r.status})`), { status: r.status, data: j });
   return j;
+}
+let ROUTES = {};
+const routesReady = fetch('routes.json').then((r) => (r.ok ? r.json() : {})).then((j) => { ROUTES = j.routes || {}; }).catch(() => {});
+function routePath(a, b) {
+  if (ROUTES[`${a}|${b}`]) return ROUTES[`${a}|${b}`];
+  const r = ROUTES[`${b}|${a}`];
+  return r && { m: r.m, path: [...r.path].reverse() };
 }
 async function loadData() {
   const d = await api('GET', '/api/data');
@@ -198,6 +213,7 @@ async function loadData() {
   state.byId = new Map(state.sessions.map((s) => [s.id, s]));
   applySchedule(d.schedule?.schedule || {});
   state.local = { events: [], walking: {}, settings: {}, ...d.local };
+  state.maps = d.maps || [];
 }
 function applySchedule(raw) {
   state.sched = normSchedule(raw);
@@ -275,6 +291,12 @@ function sessionButtons(id, { star = true } = {}) {
 const isCommitted = (i) => i.kind !== 'starred' && !i.allDay;
 // "I attended" — local.json attended: [sessionId]. Offered once the session has started.
 const isAttended = (id) => (state.local.attended || []).includes(id);
+// "🗺 Map": venue floor maps (your uploaded images + known links) and walking directions.
+function mapBtn(vk, where) {
+  if (!vk || !VENUE_LABEL[vk]) return '';
+  const n = (state.maps || []).filter((m) => m.venue === vk).length;
+  return `<button data-act="venue-map" data-venue="${vk}" data-where="${esc(where || '')}" title="Venue map and directions">🗺 Map${n ? ` <span class="muted">${n}</span>` : ''}</button>`;
+}
 function attendBtn(id, start) {
   const on = isAttended(id);
   if (!on && start && start > Date.now()) return '';
@@ -368,6 +390,7 @@ function renderHeader() {
   else if (st.sync?.error) bits.push(`Sync error: ${st.sync.error}`);
   else if (st.catalogSyncedAt) bits.push(`${state.sessions.length.toLocaleString()} sessions · synced ${new Date(st.scheduleSyncedAt || st.catalogSyncedAt).toLocaleString()}`);
   else bits.push(st.signedIn ? 'Signed in — not synced yet' : 'Not signed in');
+  if (state.offline) bits.unshift('📴 Offline — showing data saved on this device');
   line.textContent = bits.join(' · ');
   actions.innerHTML = st.signedIn
     ? `<button data-act="sync-schedule" ${st.sync?.running ? 'disabled' : ''}>↻ Schedule</button>
@@ -403,6 +426,7 @@ function itemHTML(it, conflict) {
     if (!it.pushed && state.status?.signedIn) actions.push(`<button data-act="push-local" data-id="${esc(it.localId)}" title="Add as personal time in your re:Invent schedule">Block in re:Invent</button>`);
   }
   if (it.personalId) actions.push(`<button data-act="del-personal" data-id="${esc(it.personalId)}">Remove</button>`);
+  actions.push(mapBtn(it.venueKey, where));
   const went = it.sessionId && isAttended(it.sessionId);
   return `<div class="item k-${it.kind} ${conflict ? 'conflict' : ''} ${went ? 'attended' : ''}">
     <div class="time">${it.allDay ? 'All day' : fmtTime.format(it.start)}${it.allDay ? '' : `<span class="end">${fmtTime.format(it.end)} · ${durLabel(mins(it.end - it.start))}</span>`}</div>
@@ -487,7 +511,9 @@ function renderDay() {
 }
 
 // ---------------- day map (Leaflet + OpenStreetMap tiles) ----------------
-// Approximate convention-entrance coordinates. Lines are straight "as the crow flies"; labels use the walking matrix.
+// Approximate convention-entrance coordinates. Walking legs follow precomputed OpenStreetMap paths from
+// routes.json (scripts/build-routes.mjs); ride legs and any missing pair fall back to a straight line.
+// Labels use the walking matrix.
 const VENUE_POS = {
   ti: [36.1247, -115.1716], wynn: [36.1279, -115.1649], venetian: [36.1213, -115.1693], sphere: [36.1209, -115.1622], forum: [36.1181, -115.1646],
   caesars: [36.1163, -115.1745], vanderpump: [36.1156, -115.1717], bellagio: [36.1126, -115.1767], cosmo: [36.1097, -115.1740], aria: [36.1073, -115.1766],
@@ -532,9 +558,10 @@ function drawDayMap(plan) {
     const hop = plan.steps.find((st) => st.hop && st.from === from && st.to === to);
     const ride = isRide(a.venueKey, b.venueKey);
     const w = walkMins(a.venueKey, b.venueKey);
-    L.polyline([VENUE_POS[a.venueKey], VENUE_POS[b.venueKey]], {
-      color: colors[hop?.status || 'ok'], weight: 4, opacity: 0.85, dashArray: ride ? '2 8' : '10 8', lineCap: 'round',
-    }).addTo(dayMap).bindTooltip(`${ride ? '🚕' : '🚶'} ~${w}m${hop?.status === 'bad' ? ' ⚠' : ''}`, { permanent: true, direction: 'center', className: `walk-label ${hop?.status || 'ok'}` });
+    const route = ride ? null : routePath(a.venueKey, b.venueKey);
+    L.polyline(route ? route.path : [VENUE_POS[a.venueKey], VENUE_POS[b.venueKey]], {
+      color: colors[hop?.status || 'ok'], weight: route ? 5 : 4, opacity: 0.85, dashArray: route ? null : ride ? '2 8' : '10 8', lineCap: 'round', lineJoin: 'round',
+    }).addTo(dayMap).bindTooltip(`${ride ? '🚕' : '🚶'} ~${w}m${route ? ` · ${(route.m / 1000).toFixed(1)} km` : ''}${hop?.status === 'bad' ? ' ⚠' : ''}`, { permanent: true, direction: 'center', className: `walk-label ${hop?.status || 'ok'}` });
   }
 
   // Numbered pins; a venue visited twice shows both numbers.
@@ -549,6 +576,7 @@ function drawDayMap(plan) {
   }
 
   const pts = stops.length ? stops.map((s) => VENUE_POS[s.venueKey]) : Object.values(VENUE_POS).slice(0, 9);
+  for (let i = 1; i < stops.length; i++) if (!isRide(stops[i - 1].venueKey, stops[i].venueKey)) pts.push(...(routePath(stops[i - 1].venueKey, stops[i].venueKey)?.path || []));
   if (pts.length === 1) dayMap.setView(pts[0], 16);
   else dayMap.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 16 });
 
@@ -619,7 +647,7 @@ function renderResults() {
         ${s.abstract ? `<div class="abstract" data-act="toggle-abs">${esc(s.abstract)}</div>` : ''}
       </div>
       <div class="side">
-        ${sessionButtons(s.id)}${attendBtn(s.id, s.start)}
+        ${sessionButtons(s.id)}${attendBtn(s.id, s.start)}${mapBtn(s.venueKey, [s.venue, s.room].filter(Boolean).join(' · '))}
       </div></div>`;
   }).join('');
   document.getElementById('cresults').innerHTML = (html || '<div class="card empty">No sessions match.</div>') +
@@ -813,6 +841,14 @@ document.addEventListener('click', async (ev) => {
         await awsWrite(on ? 'DELETE' : 'POST', on ? `favorites/${encodeURIComponent(id)}` : 'favorites', on ? undefined : { sessionIds: [id] }, on ? 'unstar' : 'star');
         toast(on ? 'Unstarred' : 'Starred'); rerender(); break;
       }
+      case 'venue-map': state.venueMap = { venue: el.dataset.venue, where: el.dataset.where }; renderVenueMap(); break;
+      case 'close-vmap': state.venueMap = null; renderVenueMap(); break;
+      case 'vmap-zoom': el.classList.toggle('zoomed'); break;
+      case 'vmap-del': {
+        if (!confirm('Remove this map image?')) break;
+        state.maps = (await api('DELETE', `/api/maps/${el.dataset.venue}/${el.dataset.file}`)).maps;
+        renderVenueMap(); rerender(); break;
+      }
       case 'attended': {
         const went = new Set(state.local.attended || []);
         if (went.has(id)) went.delete(id); else went.add(id);
@@ -889,6 +925,57 @@ function rerender() {
   renderPanel();
 }
 
+// ---------------- venue map popout ----------------
+// Floor plans published by venues are patchy, and AWS's own wayfinding maps live in the AWS Events app,
+// so the popout shows images you attach per venue (e.g. screenshots from that app) plus known public plans.
+const VENUE_LINKS = {
+  mgm: [{ label: 'Conference Center, Level 3 (Premier & Chairman’s ballrooms) — from a 2025 event', url: 'https://www.aapa.org/wp-content/uploads/2025/07/Galaxy2025_Map_MGMlevel3.pdf' },
+    { label: 'Conference Center map — from a 2023 event', url: 'https://www.nmhc.org/globalassets/meetings/2023-meetings/2023-shc/2023_nmhc_student_housing_conference_mgm_grand_map.pdf' }],
+  forum: [{ label: 'CAESARS FORUM fact sheet (layout overview)', url: 'https://s202.q4cdn.com/508919455/files/doc_downloads/factsheets/caesars_forum/CAESARS-FORUM-fact-sheet-2022-UPDATED.pdf' }],
+};
+function renderVenueMap() {
+  let el = document.getElementById('vmap');
+  const v = state.venueMap;
+  if (!v) { if (el) el.remove(); if (!panelId()) document.body.classList.remove('panel-open'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'vmap'; document.body.append(el); }
+  document.body.classList.add('panel-open');
+  const imgs = (state.maps || []).filter((m) => m.venue === v.venue);
+  const pos = VENUE_POS[v.venue];
+  const links = VENUE_LINKS[v.venue] || [];
+  el.innerHTML = `<div class="panel-backdrop vmap-backdrop" data-act="close-vmap"></div>
+    <aside class="panel card vmap" role="dialog" aria-label="Venue map">
+      <div class="spread"><h2 class="panel-title">🗺 ${esc(VENUE_LABEL[v.venue])}</h2>
+        <button class="ghost icon" data-act="close-vmap" aria-label="Close">✕</button></div>
+      ${v.where ? `<div class="vmap-room">📍 ${esc(v.where)}</div>` : ''}
+      ${pos ? `<div class="row"><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${pos[0]},${pos[1]}&travelmode=walking">🚶 Walking directions</a></div>` : ''}
+      <div class="stack">
+        ${imgs.length ? imgs.map((m) => `<figure class="vmap-fig">
+            <div class="vmap-scroll"><img src="${esc(m.url)}" alt="Map of ${esc(VENUE_LABEL[v.venue])}" data-act="vmap-zoom" loading="lazy"></div>
+            <figcaption class="row small muted">Tap to zoom · <a href="${esc(m.url)}" target="_blank" rel="noopener">full size</a> · added ${new Date(+m.file.split('.')[0]).toLocaleDateString()}
+              <button class="ghost" data-act="vmap-del" data-venue="${esc(m.venue)}" data-file="${esc(m.file)}">Remove</button></figcaption></figure>`).join('')
+          : '<p class="muted small">No map images for this venue yet. Tip: open the venue map in the AWS Events app, take a screenshot, and add it here — it’s then one tap away on every session at this venue.</p>'}
+        <label class="btn vmap-add">＋ Add map image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden id="vmap-file"></label>
+      </div>
+      ${links.length ? `<div><h3>Published floor plans</h3><ul class="vmap-links">${links.map((l) => `<li><a target="_blank" rel="noopener" href="${esc(l.url)}">${esc(l.label)}</a></li>`).join('')}</ul>
+        <p class="small muted">Not specific to re:Invent — room names match, but check signage on the day.</p></div>` : ''}
+    </aside>`;
+  el.querySelector('#vmap-file').addEventListener('change', async (e) => {
+    const files = [...e.target.files];
+    try {
+      for (const f of files) {
+        toast(`Uploading ${f.name}…`);
+        const r = await fetch(`/api/maps/${v.venue}`, { method: 'POST', headers: { 'content-type': f.type }, body: f });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.message || `Upload failed (${r.status})`);
+        state.maps = j.maps;
+      }
+      toast(files.length > 1 ? `Added ${files.length} images` : 'Map added');
+    } catch (err) { toast(err.message, true); }
+    renderVenueMap(); rerender();
+  });
+}
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && state.venueMap) { ev.stopImmediatePropagation(); state.venueMap = null; renderVenueMap(); } }, true);
+
 // ---------------- session details panel (#session/<id>) ----------------
 const baseCode = (code) => (code || '').replace(/-R\d*(-.*)?$/, '');
 const sessLink = (id, text) => `<a class="sess-link" href="#session/${encodeURIComponent(id)}">${esc(text)}</a>`;
@@ -914,7 +1001,7 @@ function renderPanel() {
       <h2 class="panel-title">${esc(s.title)}</h2>
       <div class="muted">${s.start ? `${fmtDay.format(s.start)} · ${fmtTime.format(s.start)}–${fmtTime.format(s.end)} (${durLabel(mins(s.end - s.start))})` : 'Time TBA'}</div>
       <div class="muted">📍 ${esc([s.venue, s.room].filter(Boolean).join(' · ') || 'Venue TBA')}</div>
-      <div class="actions row">${sessionButtons(s.id)}${attendBtn(s.id, s.start)}<button data-act="copy-code" data-code="${esc(s.code)}" title="Copy the session code to search the official catalog">Copy code</button></div>
+      <div class="actions row">${sessionButtons(s.id)}${attendBtn(s.id, s.start)}${mapBtn(s.venueKey, [s.venue, s.room].filter(Boolean).join(' · '))}<button data-act="copy-code" data-code="${esc(s.code)}" title="Copy the session code to search the official catalog">Copy code</button></div>
       ${s.speakers ? `<div><h3>Speakers</h3><p>${esc(s.speakers)}</p></div>` : ''}
       <div><h3>Description</h3><p class="abstract-full">${esc(s.abstract || 'No description provided.')}</p></div>
       ${tags.length ? `<dl class="tags">${tags.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
@@ -952,12 +1039,26 @@ async function pollSync() {
   try {
     const h = location.hash.slice(1);
     if (['day', 'catalog', 'add', 'walking'].includes(h)) state.view = h;
-    await Promise.all([loadStatus(), loadData()]);
+    await Promise.all([loadStatus(), loadData(), routesReady]);
     render();
     renderPanel();
     if (state.status.sync?.running) pollSync();
     if (location.search.includes('signedin')) { history.replaceState(null, '', '/' + location.hash); toast('Signed in — syncing your catalog and schedule…'); pollSync(); }
   } catch (e) {
-    $view.innerHTML = `<div class="card empty"><h2>Couldn't reach the local server</h2><p>${esc(e.message)}</p></div>`;
+    $view.innerHTML = `<div class="card empty"><h2>Couldn't reach the server</h2><p>${esc(e.message)}</p></div>`;
   }
 })();
+
+// Offline support (public/sw.js): cache the app and the last data so it opens without signal.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// When the phone wakes or signal returns, quietly fetch fresh data — unless you're mid-edit.
+let lastRefresh = Date.now();
+async function quietRefresh() {
+  if (document.hidden || Date.now() - lastRefresh < 60_000) return;
+  if (state.view === 'add' || state.venueMap || document.activeElement?.matches('input, textarea, select')) return;
+  lastRefresh = Date.now();
+  try { await loadStatus(); await loadData(); rerender(); } catch {}
+}
+document.addEventListener('visibilitychange', quietRefresh);
+window.addEventListener('online', () => { lastRefresh = 0; quietRefresh(); });

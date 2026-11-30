@@ -16,6 +16,7 @@ Local web app + data for planning AWS re:Invent 2026 (Las Vegas, Nov 30 – Dec 
   - `inviteTimes`: `{ sessionId: { start, end, note } }` (ISO UTC) — trims an invite to the part the user will attend.
   - `walking`: minute overrides keyed `a|b`, ordered as in `VENUES` in `public/app.js`. `rides`: pairs ridden rather than walked (see Walking model).
   - `settings`: `dayStart` / `dayEnd` (`"HH:MM"`, PT; defaults `08:00` / `18:30`), `homeVenue` (venue key of the user's hotel).
+- `maps/<venue>/<timestamp>.<ext>` — venue map images the user attached (🗺 Map button), served at `/maps/...`, listed in `/api/data` `maps`.
 - `.tokens.json` — OAuth tokens (mode 600). Never print or commit.
 
 All times are displayed in America/Los_Angeles. API fields are optional; `normSession` / `normSchedule` in `public/app.js` read them defensively.
@@ -27,6 +28,12 @@ Tools: ListEvents, GetEvent, ListSessions, GetSession, GetSchedule, ReserveSessi
 - Personal time: event-local `YYYY-MM-DDTHH:mm:00`, same day, 5-minute increments, description required.
 - After writing via MCP, the app picks it up with "↻ Schedule".
 
+## Offline (service worker, `public/sw.js`)
+App shell and `routes.json`: cache, refreshed in the background. `/api/data` + `/api/status`: network first, fall back to cache after 2.5 s with an `x-offline` header (header shows "Offline"). OSM tiles and `/maps/*`: cache first. Bump `VERSION` in `sw.js` to drop old shell/data caches.
+
+## Map routes
+`public/routes.json` holds walking paths between every venue pair, precomputed from OpenStreetMap by `node scripts/build-routes.mjs [osm.json]` (reads `VENUES`/`VENUE_POS` from `public/app.js`; `DOORS` adds extra entrances such as the Venetian Expo–Sphere footbridge). Re-run after changing venues or pins. Ride legs stay straight dashed lines.
+
 ## Walking model
 Ride legs (Uber/taxi, not counted as walking): AREA15 always, plus `local.json` `rides` (default `["sphere|vanderpump"]`), ~15 min.
 Venue keys: wynn, venetian, ti (Treasure Island), sphere, vanderpump (Soleia rooftop, ex-Cromwell), area15 (rideshare), forum (Caesars Forum), caesars (Palace), bellagio, cosmo, aria, mgm, mandalay. Defaults in `DEFAULT_WALK` (`public/app.js`); ~100 steps/min, ~75 m/min.
@@ -37,7 +44,8 @@ Venue keys: wynn, venetian, ti (Treasure Island), sphere, vanderpump (Soleia roo
 3. Set hotel and day hours in the "Walking times" tab (or `settings` in `local.json`).
 
 ## Hosting (Railway)
-`server.mjs` runs in hosted mode when `RAILWAY_ENVIRONMENT` is set (or `HOST` is non-loopback): listens on `0.0.0.0`, requires `APP_PASSWORD` (HTTP Basic Auth, any username; `/healthz` is open), and disables `/login` (Builder ID only redirects to localhost).
+`server.mjs` runs in hosted mode when `RAILWAY_ENVIRONMENT` is set (or `HOST` is non-loopback): listens on `0.0.0.0`, requires `APP_PASSWORD`, and disables `/login` (Builder ID only redirects to localhost).
+- Password: `/signin` sets a signed `planner_auth` cookie (120 days, renewed on use; changing `APP_PASSWORD` signs everyone out). Never send a `WWW-Authenticate` challenge — it pops the browser's prompt over the page. Basic Auth is still accepted (no challenge) for scripts. Open paths: `/healthz`, `/signin`, `/sw.js`, manifest, icons.
 - Railway vars: `APP_PASSWORD`, `DATA_DIR=/data` (volume mounted at `/data`), `EVENTS_REFRESH_TOKEN` (from local `data/.tokens.json`; seeds the volume on first boot, then the volume copy wins).
 - `data/` is never uploaded (`.gitignore`, `.railwayignore`). Set `REMOTE_URL` and `APP_PASSWORD` in the environment for the scripts below (or pass the URL as the first argument).
 - **Editing the plan when a hosted copy is in use:** the hosted `local.json` is the source of truth (the user edits it from their phone). Always `npm run pull` first (saves the previous file as `data/local.json.bak`), edit `data/local.json`, then `npm run push`. Push replaces the hosted copy wholesale — never push without pulling first. Push starts a full sync only if the server has never synced.

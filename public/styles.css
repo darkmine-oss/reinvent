@@ -229,3 +229,15 @@ body.panel-open { overflow: hidden; }
 
 .item.hotel-row { padding: 8px 14px; align-items: center; background: var(--surface-2); }
 .item.hotel-row .title { font-weight: 500; }
+
+/* venue map popout (above the session panel) */
+.vmap-backdrop { z-index: 30; }
+.panel.vmap { z-index: 31; }
+.vmap-room { font-size: 16px; font-weight: 600; }
+.vmap-fig { margin: 0; display: grid; gap: 6px; }
+.vmap-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; max-height: 70vh; }
+.vmap-scroll img { display: block; width: 100%; cursor: zoom-in; }
+.vmap-scroll img.zoomed { width: 250%; max-width: none; cursor: zoom-out; }
+.vmap-add { justify-self: start; cursor: pointer; }
+.vmap-links { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.vmap-links a { color: var(--accent); }
