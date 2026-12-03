@@ -182,7 +182,7 @@ const state = {
   sched: normSchedule({}),
   local: { events: [], walking: {}, settings: {} },
   view: 'day', day: null,
-  catalogQuery: { q: '', day: '', venue: '', type: '', level: '', only: '', fits: false, limit: 100 },
+  catalogQuery: { q: '', day: '', time: '', venue: '', type: '', level: '', only: '', fits: false, limit: 100 },
   icsPreview: null, editing: null,
 };
 
@@ -322,6 +322,21 @@ function attendBtn(id, start) {
   if (!on && start && start > Date.now()) return '';
   return `<button class="${on ? 'attended-btn on' : 'attended-btn'}" data-act="attended" data-id="${esc(id)}" title="${on ? 'Unmark as attended' : 'Mark that you went to this session'}">${on ? '✓ Attended' : 'I attended'}</button>`;
 }
+// Arrive-early time: walk-up sessions need you in line ~30 min before start to be sure of a seat,
+// booked ones ~15 min (reservations are released shortly before start). local.json settings
+// walkupLead / bookedLead override. Catalog candidates count as booked if seats are still open.
+function leadKind(i) {
+  const id = i?.sessionId ?? (i?.key ? null : i?.id);
+  if (!id || i.flexible || i.allDay || i.kind === 'invited' || isMealWindow({ ...i, sessionId: id })) return null;
+  if (state.sched.reserved.has(id)) return 'booked';
+  if (i.kind === 'going' || (state.local.picks || []).includes(id)) return 'walkup';
+  return i.reservable && i.availability !== 'no seats' ? 'booked' : 'walkup';
+}
+function leadMins(i) {
+  const k = leadKind(i), set = state.local.settings || {};
+  return k === 'booked' ? Number(set.bookedLead ?? 15) : k === 'walkup' ? Number(set.walkupLead ?? 30) : 0;
+}
+const leadLabel = (i) => (leadKind(i) === 'booked' ? 'booked' : 'walk-up line');
 function dayWindow(day) {
   const s = state.local.settings || {};
   return { from: fromDayHM(day, s.dayStart || '08:00'), to: fromDayHM(day, s.dayEnd || '18:30') };
@@ -344,7 +359,7 @@ function planDay(day) {
       const here = m.venueKey || prev?.venueKey || next?.venueKey || '';
       const walkOn = here && next?.venueKey ? (walkMins(here, next.venueKey) ?? 0) : 0;
       const walkIn = here && prev?.venueKey && prev.venueKey !== here ? (walkMins(prev.venueKey, here) ?? 0) : 0;
-      if ((next && end + walkOn * 60000 > next.start) || (prev && t < prev.end + walkIn * 60000)) continue;
+      if ((next && end + (walkOn + leadMins(next)) * 60000 > next.start) || (prev && t < prev.end + walkIn * 60000)) continue;
       placed = { ...m, start: t, end, venueKey: here, flexible: true, where: m.where || (here ? VENUE_LABEL[here] : ''),
         notes: `served ${fmtTime.format(m.start)}–${fmtTime.format(m.end)}, fitted into your first free ${MEAL_MINS} min` };
       break;
@@ -359,7 +374,7 @@ function planDay(day) {
   if (home && located.length) {
     const first = located[0];
     const last = located.reduce((a, b) => (b.end > a.end ? b : a));
-    const out = (walkMins(home, first.venueKey) ?? 0) + 5;
+    const out = (walkMins(home, first.venueKey) ?? 0) + Math.max(5, leadMins(first));
     const back = walkMins(last.venueKey, home) ?? 0;
     const name = VENUE_LABEL[home];
     committed.unshift({ key: `h:out:${day}`, kind: 'hotel', title: `Leave ${name}`, start: first.start - out * 60000, end: first.start - out * 60000, venueKey: home, where: name });
@@ -379,17 +394,19 @@ function planDay(day) {
     if (prev) {
       const gap = mins(it.start - prev.end);
       const w = prev.venueKey && it.venueKey ? walkMins(prev.venueKey, it.venueKey) : null;
+      const lead = prev.kind === 'hotel' ? 0 : leadMins(it);
       let status = 'ok';
       if (gap < 0) { status = 'bad'; conflicts.add(prev.key); conflicts.add(it.key); }
       else if (w != null && gap < w) status = 'bad';
-      else if (w != null && gap < w + 5 && prev.kind !== 'hotel' && it.kind !== 'hotel') status = 'warn';
+      else if (w != null && gap < w + lead) status = 'warn';
+      else if (w != null && gap < w + lead + 5 && prev.kind !== 'hotel' && it.kind !== 'hotel') status = 'warn';
       if (w != null && isRide(prev.venueKey, it.venueKey)) { hops++; } else if (w != null && prev.venueKey !== it.venueKey) { walk += w; hops++; } else if (w != null) walk += Math.min(w, Math.max(gap, 0));
       if (w == null && gap >= 0) unknownHops++;
-      steps.push({ hop: true, from: prev, to: it, gap, walk: w, status });
+      steps.push({ hop: true, from: prev, to: it, gap, walk: w, lead, status });
     }
     // free time before this item (after walking there)
     const w = cursor.venueKey && it.venueKey ? walkMins(cursor.venueKey, it.venueKey) || 0 : 0;
-    const freeStart = Math.max(cursor.end, win.from), freeEnd = Math.min(it.start - w * 60000, win.to);
+    const freeStart = Math.max(cursor.end, win.from), freeEnd = Math.min(it.start - (w + leadMins(it)) * 60000, win.to);
     if (freeEnd - freeStart >= 30 * 60000) free.push({ start: freeStart, end: freeEnd, near: cursor.venueKey || it.venueKey, before: it });
     steps.push({ item: it });
     if (it.end > cursor.end) cursor = { end: it.end, venueKey: it.venueKey || cursor.venueKey };
@@ -407,8 +424,15 @@ function fitCheck(s, committed) {
   const prev = day.filter((c) => c.end <= s.start).sort((a, b) => b.end - a.end)[0];
   const next = day.filter((c) => c.start >= s.end).sort((a, b) => a.start - b.start)[0];
   const vk = s.venueKey;
-  if (prev && vk && prev.venueKey) { const w = walkMins(prev.venueKey, vk); const g = mins(s.start - prev.end); if (w != null && g < w) return { ok: false, reason: `${w}m walk from ${VENUE_LABEL[prev.venueKey]}, only ${g}m gap`, cls: 'warn' }; }
-  if (next && vk && next.venueKey) { const w = walkMins(vk, next.venueKey); const g = mins(next.start - s.end); if (w != null && g < w) return { ok: false, reason: `${w}m walk to ${VENUE_LABEL[next.venueKey]}, only ${g}m gap`, cls: 'warn' }; }
+  const early = (lead, what) => (lead ? ` + ${lead}m early (${what})` : '');
+  if (prev && vk && prev.venueKey) {
+    const w = walkMins(prev.venueKey, vk), g = mins(s.start - prev.end), lead = leadMins(s);
+    if (w != null && g < w + lead) return { ok: false, reason: `${w}m walk from ${VENUE_LABEL[prev.venueKey]}${early(lead, leadLabel(s))}, only ${g}m gap`, cls: 'warn' };
+  }
+  if (next && vk && next.venueKey) {
+    const w = walkMins(vk, next.venueKey), g = mins(next.start - s.end), lead = leadMins(next);
+    if (w != null && g < w + lead) return { ok: false, reason: `${w}m walk to ${VENUE_LABEL[next.venueKey]}${early(lead, leadLabel(next))}, only ${g}m gap`, cls: 'warn' };
+  }
   return { ok: true, reason: 'fits', cls: 'ok' };
 }
 
@@ -482,7 +506,7 @@ function itemHTML(it, conflict) {
     <div>
       <div><span class="badge">${KIND_LABEL[it.kind]}</span>${went ? '<span class="chip ok">✓ attended</span> ' : ''}${it.pushed ? '<span class="chip">in re:Invent</span> ' : ''}${conflict ? '<span class="chip bad">overlap</span> ' : ''}${it.code ? `<span class="code muted">${esc(it.code)}</span> ` : ''}</div>
       <div class="title">${it.sessionId ? sessLink(it.sessionId, it.title) : esc(it.title)}</div>
-      <div class="meta">${where ? `📍 ${esc(where)}` : '<span class="chip warn">venue unknown</span>'}${it.notes ? ` · ${esc(it.notes)}` : ''}</div>
+      <div class="meta">${where ? `📍 ${esc(where)}` : '<span class="chip warn">venue unknown</span>'}${it.notes ? ` · ${esc(it.notes)}` : ''}${!it.allDay && leadMins(it) && it.kind !== 'starred' ? ` · 🕒 arrive by ${fmtTime.format(it.start - leadMins(it) * 60000)} (${leadLabel(it)})` : ''}</div>
       ${actions.length ? `<div class="actions">${actions.join('')}</div>` : ''}
     </div></div>`;
 }
@@ -501,17 +525,19 @@ function renderDay() {
 
   const timeline = plan.steps.map((st) => {
     if (st.item) return itemHTML(st.item, plan.conflicts.has(st.item.key));
-    const { from, to, gap, walk, status } = st;
+    const { from, to, gap, walk, lead, status } = st;
     const done = to.start <= Date.now(); // this walk/gap is behind you
     if (gap < 0) return `<div class="hop bad ${done ? 'past' : ''}">⚠ Overlaps by ${durLabel(-gap)}</div>`;
     const moving = from.venueKey && to.venueKey && from.venueKey !== to.venueKey;
     let txt = walk == null ? `${durLabel(gap)} gap · walking time unknown (set venue)`
       : moving ? `${isRide(from.venueKey, to.venueKey) ? '🚕' : '🚶'} ${VENUE_LABEL[from.venueKey]} → ${VENUE_LABEL[to.venueKey]} · ~${walk}m ${isRide(from.venueKey, to.venueKey) ? 'ride' : 'walk'} · ${durLabel(gap)} gap`
         : `${durLabel(gap)} gap · same venue (~${walk}m inside)`;
+    if (lead) txt += ` · be there ${lead}m early (${leadLabel(to)})`;
     if (status === 'bad') txt += ` — you'll be ~${walk - gap}m late`;
+    else if (status === 'warn' && walk != null && gap < walk + lead) txt += ` — only ${gap - walk}m early`;
     else if (status === 'warn') txt += ' — tight';
-    const spare = walk == null ? gap : gap - walk;
-    const btn = spare >= 30 && !done ? ` <button data-act="new-meeting" data-start="${from.end + (moving ? walk * 60000 : 0)}" data-end="${to.start}" data-venue="${moving ? to.venueKey : from.venueKey}">+ meeting</button>` : '';
+    const spare = (walk == null ? gap : gap - walk) - lead;
+    const btn = spare >= 30 && !done ? ` <button data-act="new-meeting" data-start="${from.end + (moving ? walk * 60000 : 0)}" data-end="${to.start - lead * 60000}" data-venue="${moving ? to.venueKey : from.venueKey}">+ meeting</button>` : '';
     return `<div class="hop ${status === 'ok' ? '' : status} ${done ? 'past' : ''}">${txt}${btn}</div>`;
   }).join('');
 
@@ -634,7 +660,7 @@ function drawDayMap(plan) {
     const path = route ? route.path : [VENUE_POS[a.venueKey], VENUE_POS[b.venueKey]];
     const status = hop?.status || 'ok', icon = ride ? '🚕' : '🚶';
     // Full details on hover (desktop) or tap (phone); a small time chip sits beside the line near the destination.
-    const detail = `<b>${icon} ${esc(VENUE_LABEL[a.venueKey])} → ${esc(VENUE_LABEL[b.venueKey])}</b><br>~${w} min${route ? ` · ${(route.m / 1000).toFixed(1)} km` : ''}${hop?.gap != null ? ` · ${durLabel(hop.gap)} gap` : ''}${status === 'bad' ? ' · ⚠ not enough time' : status === 'warn' ? ' · tight' : ''}`;
+    const detail = `<b>${icon} ${esc(VENUE_LABEL[a.venueKey])} → ${esc(VENUE_LABEL[b.venueKey])}</b><br>~${w} min${route ? ` · ${(route.m / 1000).toFixed(1)} km` : ''}${hop?.gap != null ? ` · ${durLabel(hop.gap)} gap` : ''}${hop?.lead ? ` · be there ${hop.lead}m early` : ''}${status === 'bad' ? ' · ⚠ not enough time' : status === 'warn' ? ' · tight' : ''}`;
     L.polyline(path, {
       color: colors[status], weight: route ? 5 : 4, opacity: 0.85, dashArray: route ? null : ride ? '2 8' : '10 8', lineCap: 'round', lineJoin: 'round',
     }).addTo(dayMap).bindTooltip(detail, { sticky: true, className: 'walk-detail' }).bindPopup(detail);
@@ -708,6 +734,7 @@ function renderCatalog() {
         <select id="cvenue">${opt(VENUES.map((v) => v.key), q.venue, 'Any venue', (k) => VENUE_LABEL[k])}</select>
         <select id="ctype">${opt(types, q.type, 'Any type')}</select>
         <select id="clevel">${opt(levels, q.level, 'Any level')}</select>
+        <div class="ctime" title="Only sessions starting after this time (PT)">After<input type="time" id="ctime" step="300" value="${esc(q.time)}"><button type="button" data-act="cat-now" title="Today, from now">Now</button><button type="button" class="ghost" data-act="cat-time-clear" title="Clear time">✕</button></div>
       </div>
       <div class="row small">
         <label class="row" style="display:flex"><input type="checkbox" id="cfits" ${q.fits ? 'checked' : ''}> Only sessions that fit my plan (incl. walking)</label>
@@ -719,6 +746,7 @@ function renderCatalog() {
   const bind = (id, key, ev = 'change', val = (e) => e.target.value) => document.getElementById(id).addEventListener(ev, (e) => { q[key] = val(e); q.limit = 100; renderResults(); });
   bind('cq', 'q', 'input'); bind('cday', 'day'); bind('cvenue', 'venue'); bind('ctype', 'type'); bind('clevel', 'level'); bind('conly', 'only');
   bind('cfits', 'fits', 'change', (e) => e.target.checked);
+  document.getElementById('ctime').addEventListener('change', (e) => { q.time = e.target.value; q.limit = 100; renderResults(); });
   renderResults();
 }
 function renderResults() {
@@ -727,6 +755,7 @@ function renderResults() {
   const committed = allItems().filter(isCommitted);
   const list = state.sessions.filter((s) => {
     if (q.day && (!s.start || dayKey(s.start) !== q.day)) return false;
+    if (q.time && (!s.start || (q.day ? s.start <= fromDayHM(q.day, q.time) : hm(s.start) <= q.time))) return false;
     if (q.venue && s.venueKey !== q.venue) return false;
     if (q.type && s.type !== q.type) return false;
     if (q.level && s.level !== q.level) return false;
@@ -847,8 +876,10 @@ function renderWalking() {
         <label>Day starts<input type="time" id="set-start" value="${esc(s.dayStart || '08:00')}"></label>
         <label>Day ends<input type="time" id="set-end" value="${esc(s.dayEnd || '18:30')}"></label>
         <label>Hotel (start of day)<select id="set-home">${venueOptions(s.homeVenue || '')}</select></label>
+        <label>Walk-up: arrive early (min)<input type="number" id="set-walkup" min="0" max="120" step="5" value="${esc(s.walkupLead ?? 30)}"></label>
+        <label>Booked: arrive early (min)<input type="number" id="set-booked" min="0" max="120" step="5" value="${esc(s.bookedLead ?? 15)}"></label>
       </div>
-      <p class="small muted">Used to find free blocks for meetings.</p>
+      <p class="small muted">Used to find free blocks for meetings. Arrive-early times are added to every walk: walk-up sessions need you in line early to be sure of a seat, and booked seats can be released shortly before start.</p>
     </div></div>`;
   document.querySelectorAll('[data-walk]').forEach((inp) => inp.addEventListener('change', async () => {
     state.local.walking = { ...state.local.walking, [inp.dataset.walk]: Math.max(0, Number(inp.value) || 0) };
@@ -856,6 +887,7 @@ function renderWalking() {
   }));
   const set = (id, key) => document.getElementById(id).addEventListener('change', async (e) => { state.local.settings = { ...state.local.settings, [key]: e.target.value }; await saveLocal(); toast('Saved'); });
   set('set-start', 'dayStart'); set('set-end', 'dayEnd'); set('set-home', 'homeVenue');
+  for (const [id, key] of [['set-walkup', 'walkupLead'], ['set-booked', 'bookedLead']]) document.getElementById(id).addEventListener('change', async (e) => { state.local.settings = { ...state.local.settings, [key]: Math.max(0, Number(e.target.value) || 0) }; await saveLocal(); toast('Saved'); });
 }
 
 // ---------------- ICS import / export ----------------
@@ -944,6 +976,12 @@ document.addEventListener('click', async (ev) => {
       case 'copy-code': await navigator.clipboard.writeText(el.dataset.code); toast(`Copied ${el.dataset.code}`); break;
       case 'toggle-abs': el.classList.toggle('open'); break;
       case 'more': state.catalogQuery.limit += 100; renderResults(); break;
+      case 'cat-now': {
+        const q = state.catalogQuery, now = Date.now(), today = dayKey(now);
+        if (!eventDays().includes(today)) { toast('Today isn’t an event day'); break; }
+        q.day = today; q.time = hm(now); q.limit = 100; renderCatalog(); break;
+      }
+      case 'cat-time-clear': state.catalogQuery.time = ''; state.catalogQuery.limit = 100; renderCatalog(); break;
       case 'fav': {
         el.disabled = true;
         const on = state.sched.favorites.has(id);

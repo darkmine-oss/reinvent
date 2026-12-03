@@ -15,7 +15,7 @@ Local web app + data for planning AWS re:Invent 2026 (Las Vegas, Nov 30 – Dec 
   - `attended`: session IDs the user marked "I attended" (offered only for sessions in the plan: booked, picks, invites).
   - `inviteTimes`: `{ sessionId: { start, end, note } }` (ISO UTC) — trims an invite to the part the user will attend.
   - `walking`: minute overrides keyed `a|b`, ordered as in `VENUES` in `public/app.js`. `rides`: pairs ridden rather than walked (see Walking model).
-  - `settings`: `dayStart` / `dayEnd` (`"HH:MM"`, PT; defaults `08:00` / `18:30`), `homeVenue` (venue key of the user's hotel).
+  - `settings`: `dayStart` / `dayEnd` (`"HH:MM"`, PT; defaults `08:00` / `18:30`), `homeVenue` (venue key of the user's hotel), `walkupLead` / `bookedLead` (arrive-early minutes; defaults 30 / 15).
 - `maps/<venue>/<timestamp>.<ext>` — venue map images the user attached (🗺 Map button), served at `/maps/...`, listed in `/api/data` `maps`.
 - `.tokens.json` — OAuth tokens (mode 600). Never print or commit.
 
@@ -35,6 +35,7 @@ App shell, `routes.json`, `/api/data` + `/api/status`: network first, fall back 
 `public/routes.json` holds walking paths between every venue pair, precomputed from OpenStreetMap by `node scripts/build-routes.mjs [osm.json]` (reads `VENUES`/`VENUE_POS` from `public/app.js`; `DOORS` adds extra entrances such as the Venetian Expo–Sphere footbridge). Re-run after changing venues or pins. Ride legs stay straight dashed lines.
 
 ## Walking model
+Arrive early (`leadMins`): walk-up sessions (picks, unreservable or full) need 30 min before start, booked 15 min; invites, meals and your own events 0. It's added to each walk for hop status, fit checks, free blocks, hotel departure and meal placement.
 Meal service windows (sessions titled Lunch/Breakfast/Dinner longer than 30 min) are flexible: never clashes; `planDay` fits a 30-min meal into the first free gap in the window.
 Ride legs (Uber/taxi, not counted as walking): AREA15 always, plus `local.json` `rides` (default `["sphere|vanderpump"]`), ~15 min.
 Venue keys: wynn, venetian, ti (Treasure Island), sphere, vanderpump (Soleia rooftop, ex-Cromwell), area15 (rideshare), forum (Caesars Forum), caesars (Palace), bellagio, cosmo, aria, mgm, mandalay. Defaults in `DEFAULT_WALK` (`public/app.js`); ~100 steps/min, ~75 m/min.
